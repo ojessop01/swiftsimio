@@ -413,6 +413,45 @@ class TestProjection:
             else:
                 pytest.skip("CUDA is not available")
 
+    @pytest.mark.parametrize(
+        "sides, physical",
+        [
+            ((1.0, 0.25), False),
+            ((0.25, 1.0), False),
+            ((1.0, 1.0), False),
+            ((1.0, 0.5), True),
+        ],
+    )
+    @pytest.mark.parametrize("backend, rtol", [("histogram", 1e-5), ("fast", 1e-2)])
+    def test_non_square_region_normalisation(
+        self, sides, physical, backend, rtol, cosmological_volume_only_single_local
+    ):
+        """Check that projected mass is conserved for non-square regions."""
+        sd = load(cosmological_volume_only_single_local)
+        if physical:
+            sd.gas.coordinates.convert_to_physical()
+            sd.gas.smoothing_lengths.convert_to_physical()
+            sd.gas.masses.convert_to_physical()
+        boxsize = (
+            sd.metadata.boxsize.to_physical()
+            if physical
+            else sd.metadata.boxsize.to_comoving()
+        )
+        res = 64
+        fx, fy = sides
+        region = cosmo_array(
+            [0 * boxsize[0], fx * boxsize[0], 0 * boxsize[1], fy * boxsize[1]]
+        )
+        image = project_gas(sd, resolution=res, region=region, backend=backend)
+
+        pixel_area = (max(fx, fy) * boxsize[0] / res) ** 2
+        coords = sd.gas.coordinates
+        inside = (coords[:, 0] < fx * boxsize[0]) & (coords[:, 1] < fy * boxsize[1])
+        assert image.comoving is (not physical)
+        assert np.isclose(
+            image.sum() * pixel_area, sd.gas.masses[inside].sum(), rtol=rtol
+        )
+
 
 class TestNestedProjection:
     """Tests specific to the nested multi-resolution projection backend."""
