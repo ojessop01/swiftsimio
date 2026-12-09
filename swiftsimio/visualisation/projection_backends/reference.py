@@ -32,6 +32,7 @@ def scatter(
     box_y: np.float64 = 0.0,
     xres: int = 0,
     yres: int = 0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot.
@@ -73,6 +74,12 @@ def scatter(
     yres : int
         The number of pixels along the y axis, no more than ``res``. The
         pixels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each resolved particle so that its sum
+        over the pixels (including those outside of the image) times the pixel
+        area is one. Under-resolved particles are still skipped and their mass
+        is not included. Default is ``False``.
 
     Returns
     -------
@@ -149,6 +156,34 @@ def scatter(
                     print("Reference grid not created at a high enough resolution")
                     break
                 else:
+                    if renormalise:
+                        # Use all of the cells, including those outside the image
+                        kernel_sum = np.float64(0.0)
+                        for cell_x in range(
+                            particle_cell_x - cells_spanned,
+                            particle_cell_x + cells_spanned + 1,
+                        ):
+                            distance_x = (
+                                np.float64(cell_x) + 0.5
+                            ) * pixel_width - np.float64(x_pos)
+                            distance_x_2 = distance_x * distance_x
+                            for cell_y in range(
+                                particle_cell_y - cells_spanned,
+                                particle_cell_y + cells_spanned + 1,
+                            ):
+                                distance_y = (
+                                    np.float64(cell_y) + 0.5
+                                ) * pixel_width - np.float64(y_pos)
+                                distance_y_2 = distance_y * distance_y
+
+                                r = np.sqrt(distance_x_2 + distance_y_2)
+
+                                kernel_sum += kernel(r, kernel_width)
+
+                        weight = np.float64(mass) * (float_res * float_res / kernel_sum)
+                    else:
+                        weight = np.float64(mass)
+
                     # Now we loop over the square of cells that the kernel lives in
                     for cell_x in range(
                         # Ensure that the lowest x value is 0, otherwise we'll segfault
@@ -183,7 +218,7 @@ def scatter(
 
                             kernel_eval = kernel(r, kernel_width)
 
-                            image[cell_x, cell_y] += mass * kernel_eval
+                            image[cell_x, cell_y] += weight * kernel_eval
 
     return image
 
@@ -199,6 +234,7 @@ def scatter_parallel(
     box_y: np.float64 = 0.0,
     xres: int = 0,
     yres: int = 0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot in parallel.
@@ -240,6 +276,12 @@ def scatter_parallel(
     yres : int
         The number of pixels along the y axis, no more than ``res``. The
         pixels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each resolved particle so that its sum
+        over the pixels (including those outside of the image) times the pixel
+        area is one. Under-resolved particles are still skipped and their mass
+        is not included. Default is ``False``.
 
     Returns
     -------
@@ -286,6 +328,7 @@ def scatter_parallel(
             box_y=box_y,
             xres=xres,
             yres=yres,
+            renormalise=renormalise,
         )
 
     return output

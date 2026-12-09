@@ -28,6 +28,7 @@ def project_pixel_grid(
     backend: str = "fast",
     periodic: bool = True,
     fit_region: bool = False,
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     r"""
@@ -92,6 +93,11 @@ def project_pixel_grid(
         If ``True``, only create the pixels needed to cover ``region``, instead of
         creating a square image and trimming it. ``resolution`` is the number of
         (square) pixels along the longest side of the region. Defaults to ``False``.
+
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        pixels that it covers (including those outside of the image) times the
+        pixel area is one. Defaults to ``False``.
 
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
@@ -170,6 +176,8 @@ def project_pixel_grid(
 
     if fit_region:
         backend_kwargs.update(xres=xres, yres=yres)
+    if renormalise:
+        backend_kwargs["renormalise"] = True
     norm = region_info["max_range"] ** 2
     backend_func = (backends_parallel if parallel else backends)[backend]
     image = backend_strip_and_restore_cosmo_and_units(backend_func, norm=norm)(
@@ -192,6 +200,7 @@ def project_gas(
     backend: str = "fast",
     periodic: bool = True,
     fit_region: bool = False,
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     r"""
@@ -257,6 +266,11 @@ def project_gas(
         creating a square image and trimming it. ``resolution`` is the number of
         (square) pixels along the longest side of the region. Defaults to ``False``.
 
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        pixels that it covers (including those outside of the image) times the
+        pixel area is one. Defaults to ``False``.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -290,5 +304,6 @@ def project_gas(
         backend=backend,
         periodic=periodic,
         fit_region=fit_region,
+        renormalise=renormalise,
         **kwargs,
     )

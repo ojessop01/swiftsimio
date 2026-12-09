@@ -34,6 +34,7 @@ def render_voxel_grid(
     mask: np.ndarray | None = None,
     backend: str = "scatter",
     fit_region: bool = False,
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     """
@@ -98,6 +99,11 @@ def render_voxel_grid(
         to cover it are returned. ``resolution`` is the number of (cubic) voxels
         along the longest side of the region. Default is ``False``, which requires
         a cubic region.
+
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        voxels that it covers (including those outside of the grid) times the
+        voxel volume is one. Default is ``False``.
 
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
@@ -171,6 +177,8 @@ def render_voxel_grid(
             yres=int(np.ceil(resolution * region_info["y_range"] / y_scale)),
             zres=int(np.ceil(resolution * region_info["z_range"] / z_scale)),
         )
+    if renormalise:
+        backend_kwargs["renormalise"] = True
 
     norm = x_scale * y_scale * z_scale
     backend_func = (backends_parallel if parallel else backends)[backend]
@@ -193,6 +201,7 @@ def render_gas(
     mask: np.ndarray | None = None,
     backend: str = "scatter",
     fit_region: bool = False,
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     """
@@ -258,6 +267,11 @@ def render_gas(
         along the longest side of the region. Default is ``False``, which requires
         a cubic region.
 
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        voxels that it covers (including those outside of the grid) times the
+        voxel volume is one. Default is ``False``.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -290,6 +304,7 @@ def render_gas(
         mask=mask,
         backend=backend,
         fit_region=fit_region,
+        renormalise=renormalise,
         **kwargs,
     )
 

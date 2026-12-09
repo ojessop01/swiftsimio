@@ -205,6 +205,7 @@ def scatter(
     box_y: np.float64 = 0.0,
     xres: int = 0,
     yres: int = 0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot in parallel.
@@ -249,6 +250,10 @@ def scatter(
         full grid is created and then trimmed. Default is ``0``, which uses
         ``res``.
 
+    renormalise : bool
+        Not supported by the GPU backend. Passing ``True`` raises
+        ``NotImplementedError``. Default is ``False``.
+
     Returns
     -------
     np.ndarray[np.float32, np.float32, np.float32]
@@ -263,6 +268,11 @@ def scatter(
     -----
     Explicitly defining the types in this function allows a performance improvement.
     """
+    if renormalise:
+        raise NotImplementedError(
+            "Kernel renormalisation is not implemented for the GPU projection backend."
+        )
+
     if not CUDA_AVAILABLE or cuda is None:
         raise CudaSupportError(
             "Unable to load the CUDA extension to numba. This function "

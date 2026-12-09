@@ -131,6 +131,43 @@ With the ``"scatter"`` backend only the voxels that are needed are stored. The
 ``"nested"`` backend creates a cube and then trims it, so it does not use less
 memory.
 
+Conserving mass
+---------------
+
+The volume rendering backends evaluate the smoothing kernel at voxel centres, so a
+particle whose kernel covers only a few voxels does not deposit its exact weight by
+default. Pass ``renormalise=True`` to scale each particle's deposit so that the sum of
+its kernel over all covered voxels, multiplied by the voxel volume, is one:
+
+.. code-block:: python
+
+   from swiftsimio import load
+   from swiftsimio.visualisation.volume_render import render_gas
+
+   data = load("cosmo_volume_example.hdf5")
+
+   mass_grid = render_gas(
+       data,
+       resolution=256,
+       project="masses",
+       parallel=True,
+       renormalise=True,
+   )
+
+The normalisation sum includes voxels outside the grid, so a particle overlapping the
+edge of a non-periodic region deposits only the part of its kernel inside the grid
+rather than moving mass from outside onto the boundary. With periodic boundaries, the
+periodic copies together conserve the particle's mass. Because the kernel is summed
+before depositing, ``renormalise=True`` roughly doubles the scatter time for resolved
+particles.
+
+Each backend handles ``renormalise=True`` as follows:
+
+* ``"scatter"`` — evaluates each resolved kernel twice to normalise it over all voxels
+  it covers.
+* ``"nested"`` — normalises each particle over the voxels at its assigned level before
+  clipping to the grid; the upsampling step preserves mass.
+
 Rotations
 ---------
 
@@ -466,6 +503,7 @@ Optionally, you will also need:
 + the size of the simulation box in x, y and z, ``box_x``, ``box_y`` and ``box_z``.
 + the number of voxels in x, y and z, ``xres``, ``yres`` and ``zres``, if fewer than
   ``res``. The voxels are still ``1 / res`` wide.
++ ``renormalise=True`` to normalise each particle's kernel over the voxels it covers.
 
 The key here is that only particles in the domain [0, 1] in x, [0, 1] in y,
 and [0, 1] in z. will be visible in the cube. You may have particles outside

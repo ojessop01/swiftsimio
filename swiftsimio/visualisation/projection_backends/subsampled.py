@@ -26,6 +26,83 @@ kernel_gamma = np.float64(kernel_gamma)
 
 
 @jit(nopython=True, fastmath=True)
+def _kernel_sum_subsampled(
+    x_pos: np.float64,
+    y_pos: np.float64,
+    particle_cell_x: np.int32,
+    particle_cell_y: np.int32,
+    cells_spanned: np.int32,
+    pixel_width: np.float64,
+    kernel_width: np.float64,
+    subsample_factor: np.int32,
+    inv_float_subsample_factor: np.float64,
+) -> np.float64:
+    """
+    Sum the sub-sampled kernel over all cells covered by a particle.
+
+    Parameters
+    ----------
+    x_pos : np.float64
+        Particle x-position.
+
+    y_pos : np.float64
+        Particle y-position.
+
+    particle_cell_x : np.int32
+        Cell index containing the particle in x.
+
+    particle_cell_y : np.int32
+        Cell index containing the particle in y.
+
+    cells_spanned : np.int32
+        Number of cells spanned by the kernel along each axis.
+
+    pixel_width : np.float64
+        Width of one pixel.
+
+    kernel_width : np.float64
+        Compact-support radius of the kernel.
+
+    subsample_factor : np.int32
+        Number of sub-samples per pixel along each axis.
+
+    inv_float_subsample_factor : np.float64
+        Reciprocal of ``subsample_factor``.
+
+    Returns
+    -------
+    np.float64
+        Sum of sub-sampled kernel evaluations across all covered cells.
+    """
+    kernel_sum = np.float64(0.0)
+    for cell_x in range(
+        particle_cell_x - cells_spanned, particle_cell_x + cells_spanned + 1
+    ):
+        float_cell_x = np.float64(cell_x)
+        for cell_y in range(
+            particle_cell_y - cells_spanned, particle_cell_y + cells_spanned + 1
+        ):
+            float_cell_y = np.float64(cell_y)
+            for subsample_x in range(0, subsample_factor):
+                subsample_position_x = (
+                    np.float64(subsample_x) + 0.5
+                ) * inv_float_subsample_factor
+                distance_x = (float_cell_x + subsample_position_x) * pixel_width - x_pos
+                distance_x_2 = distance_x * distance_x
+                for subsample_y in range(0, subsample_factor):
+                    subsample_position_y = (
+                        np.float64(subsample_y) + 0.5
+                    ) * inv_float_subsample_factor
+                    distance_y = (
+                        float_cell_y + subsample_position_y
+                    ) * pixel_width - y_pos
+                    distance_y_2 = distance_y * distance_y
+                    r = np.sqrt(distance_x_2 + distance_y_2)
+                    kernel_sum += kernel(r, kernel_width)
+    return kernel_sum
+
+
+@jit(nopython=True, fastmath=True)
 def scatter(
     x: np.float64,
     y: np.float64,
@@ -36,6 +113,7 @@ def scatter(
     box_y: np.float64 = 0.0,
     xres: int = 0,
     yres: int = 0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot.
@@ -77,6 +155,11 @@ def scatter(
     yres : int
         The number of pixels along the y axis, no more than ``res``. The
         pixels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        pixels (including those outside of the image) times the pixel area is
+        one. Default is ``False``.
 
     Returns
     -------
@@ -275,6 +358,24 @@ def scatter(
                         inv_float_subsample_factor * inv_float_subsample_factor
                     )
 
+                    weight = float_mass
+                    if renormalise:
+                        kernel_sum = _kernel_sum_subsampled(
+                            x_pos,
+                            y_pos,
+                            particle_cell_x,
+                            particle_cell_y,
+                            cells_spanned,
+                            pixel_width,
+                            kernel_width,
+                            subsample_factor,
+                            inv_float_subsample_factor,
+                        )
+                        weight = float_mass * (
+                            inverse_cell_area
+                            / (kernel_sum * inv_float_subsample_factor_square)
+                        )
+
                     # Now we loop over the square of cells that the kernel lives in
                     for cell_x in range(
                         # Ensure that the lowest x value is 0, otherwise we'll segfault
@@ -327,9 +428,7 @@ def scatter(
                                     kernel_eval += kernel(r, kernel_width)
 
                             image[cell_x, cell_y] += (
-                                float_mass
-                                * kernel_eval
-                                * inv_float_subsample_factor_square
+                                weight * kernel_eval * inv_float_subsample_factor_square
                             )
 
     return image
@@ -346,6 +445,7 @@ def scatter_parallel(
     box_y: np.float64 = 0.0,
     xres: int = 0,
     yres: int = 0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot in parallel.
@@ -387,6 +487,11 @@ def scatter_parallel(
     yres : int
         The number of pixels along the y axis, no more than ``res``. The
         pixels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        pixels (including those outside of the image) times the pixel area is
+        one. Default is ``False``.
 
     Returns
     -------
@@ -436,6 +541,7 @@ def scatter_parallel(
             box_y=box_y,
             xres=xres,
             yres=yres,
+            renormalise=renormalise,
         )
 
     return output

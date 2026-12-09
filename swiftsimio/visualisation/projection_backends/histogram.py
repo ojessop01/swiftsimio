@@ -19,6 +19,7 @@ def scatter(
     box_y: np.float64 = 0.0,
     xres: int = 0,
     yres: int = 0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot.
@@ -60,6 +61,10 @@ def scatter(
     yres : int
         The number of pixels along the y axis, no more than ``res``. The
         pixels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    renormalise : bool
+        Accepted for compatibility with the other backends. Has no effect
+        because the histogram already conserves mass. Default is ``False``.
 
     Returns
     -------
@@ -139,6 +144,7 @@ def scatter_parallel(
     box_y: np.float64 = 0.0,
     xres: int = 0,
     yres: int = 0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot in parallel.
@@ -180,6 +186,10 @@ def scatter_parallel(
     yres : int
         The number of pixels along the y axis, no more than ``res``. The
         pixels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    renormalise : bool
+        Accepted for compatibility with the other backends. Has no effect
+        because the histogram already conserves mass. Default is ``False``.
 
     Returns
     -------
@@ -229,6 +239,7 @@ def scatter_parallel(
             box_y=box_y,
             xres=xres,
             yres=yres,
+            renormalise=renormalise,
         )
 
     return output

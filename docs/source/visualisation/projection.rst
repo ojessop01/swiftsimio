@@ -153,6 +153,51 @@ backends, which always create the square image). The pixels are always square.
        fit_region=True,
    )
 
+Conserving mass
+---------------
+
+Most projection backends evaluate the smoothing kernel at discrete points inside each
+pixel, so a particle whose kernel covers only a few pixels does not deposit its exact
+weight by default. Pass ``renormalise=True`` to scale each particle's deposit so that
+the sum of its kernel over all covered pixels, multiplied by the pixel area, is one:
+
+.. code-block:: python
+
+   from swiftsimio import load
+   from swiftsimio.visualisation.projection import project_gas
+
+   data = load("cosmo_volume_example.hdf5")
+
+   mass_map = project_gas(
+       data,
+       resolution=1024,
+       project="masses",
+       parallel=True,
+       renormalise=True,
+   )
+
+The normalisation sum includes pixels outside the image, so a particle overlapping the
+edge of a non-periodic region deposits only the part of its kernel inside the image
+rather than moving mass from outside onto the boundary. With periodic boundaries, the
+periodic copies together conserve the particle's mass. Because the kernel is summed
+before depositing, ``renormalise=True`` roughly doubles the scatter time for resolved
+particles.
+
+Each backend handles ``renormalise=True`` as follows:
+
++ ``"fast"``: evaluates each resolved kernel twice to normalise it.
++ ``"histogram"``: already conserves mass, so the flag has no effect.
++ ``"renormalised"``: the flag has no effect. This backend also normalises each
+  kernel, but leaves the outermost pixels out of its sum, so ``"fast"`` with
+  ``renormalise=True`` conserves mass more accurately.
++ ``"reference"``: normalises resolved particles; under-resolved particles are still
+  skipped with a message and their mass is not included.
++ ``"subsampled"`` and ``"subsampled_extreme"``: small kernels already conserve mass,
+  and larger kernels are normalised using the sum of their sub-sampled evaluations.
++ ``"nested"``: normalises each particle over the cells at its assigned level before
+  clipping to the grid; the upsampling step preserves mass.
++ ``"gpu"``: does not support ``renormalise=True`` and raises ``NotImplementedError``.
+
 Rotations
 ---------
 
@@ -461,6 +506,7 @@ Optionally, you will also need:
 + the size of the simulation box in x and y, ``box_x`` and ``box_y``.
 + the number of pixels in x and y, ``xres`` and ``yres``, if fewer than ``res``. The
   pixels are still ``1 / res`` wide.
++ ``renormalise=True`` to normalise each particle's kernel over the pixels it covers.
 
 The key here is that only particles in the domain [0, 1] in x, and [0, 1] in y
 will be visible in the image. You may have particles outside of this range;
