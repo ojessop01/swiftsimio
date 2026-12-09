@@ -102,6 +102,35 @@ from the voxel cube. The same is true if you visualise a region of the box.
 The periodic boundary wrapping is also not compatible with rotations (see below)
 and should therefore not be used together with a rotation.
 
+Non-cubic regions
+-----------------
+
+By default the region to be rendered must be a cube. To render a region with
+sides of different lengths, use ``fit_region=True``. The ``resolution`` is then
+the number of voxels along the longest side of the region. The voxels are always
+cubic, so the number of voxels along each of the other sides is in proportion to
+its length (rounded up, so the last voxels can extend past the edge of the region).
+
+.. code-block:: python
+
+   from swiftsimio import load, cosmo_array
+   from swiftsimio.visualisation.volume_render import render_gas
+
+   data = load("cosmo_volume_example.hdf5")
+   lbox = data.metadata.boxsize[0]
+
+   # A 256 x 256 x 64 grid
+   slab = render_gas(
+       data,
+       resolution=256,
+       region=cosmo_array([0 * lbox, lbox, 0 * lbox, lbox, 0 * lbox, 0.25 * lbox]),
+       fit_region=True,
+   )
+
+With the ``"scatter"`` backend only the voxels that are needed are stored. The
+``"nested"`` backend creates a cube and then trims it, so it does not use less
+memory.
+
 Rotations
 ---------
 
@@ -409,6 +438,22 @@ Two scatter backends are available, selected via the ``backend`` argument to
        backend="scatter",  # the default
    )
 
+The ``"scatter"`` backend evaluates the kernel at the centre of each voxel, so the
+mass of a particle is not exactly conserved if its kernel only covers a few voxels.
+Use ``renormalise=True`` to scale the kernel of each particle so that its mass is
+conserved. This takes longer because the kernel is evaluated twice. Any part of a
+kernel that is outside of the region is still lost.
+
+.. code-block:: python
+
+   mass_grid_renormalised = render_gas(
+       data,
+       resolution=256,
+       project="masses",
+       backend="scatter",
+       renormalise=True,
+   )
+
 Lower-level API
 ---------------
 
@@ -435,6 +480,8 @@ To use this function, you will need:
 Optionally, you will also need:
 
 + the size of the simulation box in x, y and z, ``box_x``, ``box_y`` and ``box_z``.
++ the number of voxels in x, y and z, ``xres``, ``yres`` and ``zres``, if fewer than
+  ``res``. The voxels are still ``1 / res`` wide.
 
 The key here is that only particles in the domain [0, 1] in x, [0, 1] in y,
 and [0, 1] in z. will be visible in the cube. You may have particles outside

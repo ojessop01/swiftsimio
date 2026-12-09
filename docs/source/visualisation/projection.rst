@@ -128,6 +128,31 @@ from the projection. The same is true if you visualise a region of the box.
 The periodic boundary wrapping is also not compatible with rotations (see below)
 and should therefore not be used together with a rotation.
 
+Non-square regions
+------------------
+
+If the region to be projected is not square, ``resolution`` is the number of
+pixels along its longest side. By default a square image is created and then
+trimmed to the region. Use ``fit_region=True`` to create only the pixels that are
+needed, which uses less memory (except with the ``"nested"`` and ``"gpu"``
+backends, which always create the square image). The pixels are always square.
+
+.. code-block:: python
+
+   from swiftsimio import load, cosmo_array
+   from swiftsimio.visualisation.projection import project_gas
+
+   data = load("cosmo_volume_example.hdf5")
+   lbox = data.metadata.boxsize[0]
+
+   # A 1024 x 256 image
+   mass_map = project_gas(
+       data,
+       resolution=1024,
+       region=cosmo_array([0 * lbox, lbox, 0 * lbox, 0.25 * lbox]),
+       fit_region=True,
+   )
+
 Rotations
 ---------
 
@@ -434,6 +459,8 @@ To use these functions, you will need:
 Optionally, you will also need:
 
 + the size of the simulation box in x and y, ``box_x`` and ``box_y``.
++ the number of pixels in x and y, ``xres`` and ``yres``, if fewer than ``res``. The
+  pixels are still ``1 / res`` wide.
 
 The key here is that only particles in the domain [0, 1] in x, and [0, 1] in y
 will be visible in the image. You may have particles outside of this range;

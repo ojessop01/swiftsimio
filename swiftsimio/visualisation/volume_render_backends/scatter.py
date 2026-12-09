@@ -20,6 +20,9 @@ def scatter(
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
     box_z: np.float64 = 0.0,
+    xres: int = 0,
+    yres: int = 0,
+    zres: int = 0,
 ) -> np.ndarray:
     """
     Create a weighted voxel grid.
@@ -61,6 +64,18 @@ def scatter(
         Box size in z, in the same rescaled length units as x, y and z.
         Used for periodic wrapping.
 
+    xres : int
+        The number of voxels along the x axis, no more than ``res``. The
+        voxels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    yres : int
+        The number of voxels along the y axis, no more than ``res``. The
+        voxels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    zres : int
+        The number of voxels along the z axis, no more than ``res``. The
+        voxels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
     Returns
     -------
     np.ndarray[np.float32, np.float32, np.float32]
@@ -84,8 +99,13 @@ def scatter(
     over using the numba np.ones.
     """
     # Output np.array for our image
-    image = np.zeros((res, res, res), dtype=np.float32)
-    maximal_array_index = np.int32(res) - 1
+    nx = xres if xres > 0 else res
+    ny = yres if yres > 0 else res
+    nz = zres if zres > 0 else res
+    image = np.zeros((nx, ny, nz), dtype=np.float32)
+    maximal_array_index_x = np.int32(nx) - 1
+    maximal_array_index_y = np.int32(ny) - 1
+    maximal_array_index_z = np.int32(nz) - 1
 
     # Change that integer to a float, we know that our x, y are bounded
     # by [0, 1].
@@ -145,11 +165,11 @@ def scatter(
 
                     if (
                         particle_cell_x + cells_spanned < 0
-                        or particle_cell_x - cells_spanned > maximal_array_index
+                        or particle_cell_x - cells_spanned > maximal_array_index_x
                         or particle_cell_y + cells_spanned < 0
-                        or particle_cell_y - cells_spanned > maximal_array_index
+                        or particle_cell_y - cells_spanned > maximal_array_index_y
                         or particle_cell_z + cells_spanned < 0
-                        or particle_cell_z - cells_spanned > maximal_array_index
+                        or particle_cell_z - cells_spanned > maximal_array_index_z
                     ):
                         # Can happily skip this particle
                         continue
@@ -158,11 +178,11 @@ def scatter(
                         # Easygame, gg
                         if (
                             particle_cell_x >= 0
-                            and particle_cell_x <= maximal_array_index
+                            and particle_cell_x <= maximal_array_index_x
                             and particle_cell_y >= 0
-                            and particle_cell_y <= maximal_array_index
+                            and particle_cell_y <= maximal_array_index_y
                             and particle_cell_z >= 0
-                            and particle_cell_z <= maximal_array_index
+                            and particle_cell_z <= maximal_array_index_z
                         ):
                             image[
                                 particle_cell_x, particle_cell_y, particle_cell_z
@@ -176,7 +196,7 @@ def scatter(
                             # bounds, otherwise we'll segfault (oops).
                             min(
                                 particle_cell_x + cells_spanned + 1,
-                                maximal_array_index + 1,
+                                maximal_array_index_x + 1,
                             ),
                         ):
                             # The distance in x to our new favourite cell -- remember that
@@ -190,7 +210,7 @@ def scatter(
                                 max(0, particle_cell_y - cells_spanned),
                                 min(
                                     particle_cell_y + cells_spanned + 1,
-                                    maximal_array_index + 1,
+                                    maximal_array_index_y + 1,
                                 ),
                             ):
                                 distance_y = (
@@ -201,7 +221,7 @@ def scatter(
                                     max(0, particle_cell_z - cells_spanned),
                                     min(
                                         particle_cell_z + cells_spanned + 1,
-                                        maximal_array_index + 1,
+                                        maximal_array_index_z + 1,
                                     ),
                                 ):
                                     distance_z = (
@@ -231,6 +251,9 @@ def scatter_parallel(
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
     box_z: np.float64 = 0.0,
+    xres: int = 0,
+    yres: int = 0,
+    zres: int = 0,
 ) -> np.ndarray:
     """
     Parallel implementation of scatter.
@@ -272,6 +295,18 @@ def scatter_parallel(
         Box size in z, in the same rescaled length units as x, y and z.
         Used for periodic wrapping.
 
+    xres : int
+        The number of voxels along the x axis, no more than ``res``. The
+        voxels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    yres : int
+        The number of voxels along the y axis, no more than ``res``. The
+        voxels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
+    zres : int
+        The number of voxels along the z axis, no more than ``res``. The
+        voxels are still ``1 / res`` wide. Default is ``0``, which uses ``res``.
+
     Returns
     -------
     np.ndarray of np.float32
@@ -300,7 +335,10 @@ def scatter_parallel(
     number_of_particles = x.size
     core_particles = number_of_particles // NUM_THREADS
 
-    output = np.zeros((res, res, res), dtype=np.float32)
+    nx = xres if xres > 0 else res
+    ny = yres if yres > 0 else res
+    nz = zres if zres > 0 else res
+    output = np.zeros((nx, ny, nz), dtype=np.float32)
 
     for thread in prange(NUM_THREADS):
         # Left edge is easy, just start at 0 and go to 'final'
@@ -325,6 +363,9 @@ def scatter_parallel(
             box_x=box_x,
             box_y=box_y,
             box_z=box_z,
+            xres=xres,
+            yres=yres,
+            zres=zres,
         )
 
     return output

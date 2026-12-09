@@ -973,6 +973,9 @@ def scatter(
     box_z: np.float64 = np.float64(0.0),
     ntarget: int = 6,
     nlevels: int = 4,
+    xres: int = 0,
+    yres: int = 0,
+    zres: int = 0,
 ) -> np.ndarray:
     """
     Create a weighted voxel grid using nested multi-resolution scatter.
@@ -1020,9 +1023,24 @@ def scatter(
     nlevels : int
         Maximum number of coarsening levels in the hierarchy. Default is ``4``.
 
+    xres : int
+        The number of voxels along the x axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
+    yres : int
+        The number of voxels along the y axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
+    zres : int
+        The number of voxels along the z axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
     Returns
     -------
-    np.ndarray[np.float32, shape=(res, res, res)]
+    np.ndarray[np.float32, shape=(xres, yres, zres)]
         Voxel grid of the projected quantity.
 
     See Also
@@ -1044,7 +1062,7 @@ def scatter(
         np.float64(box_z),
         ntarget,
         nlevels,
-    )
+    )[: xres or res, : yres or res, : zres or res]
 
 
 def scatter_parallel(
@@ -1059,6 +1077,9 @@ def scatter_parallel(
     box_z: np.float64 = np.float64(0.0),
     ntarget: int = 6,
     nlevels: int = 4,
+    xres: int = 0,
+    yres: int = 0,
+    zres: int = 0,
 ) -> np.ndarray:
     """
     Create a weighted voxel grid using nested multi-resolution scatter in parallel.
@@ -1106,9 +1127,24 @@ def scatter_parallel(
     nlevels : int
         Maximum number of coarsening levels in the hierarchy. Default is ``4``.
 
+    xres : int
+        The number of voxels along the x axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
+    yres : int
+        The number of voxels along the y axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
+    zres : int
+        The number of voxels along the z axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
     Returns
     -------
-    np.ndarray[np.float32, shape=(res, res, res)]
+    np.ndarray[np.float32, shape=(xres, yres, zres)]
         Voxel grid of the projected quantity.
 
     See Also
@@ -1125,8 +1161,8 @@ def scatter_parallel(
     if get_num_threads() == 1:
         return _scatter_serial_chunk(
             x, y, z, m, h, res, box_x, box_y, box_z, ntarget, nlevels
-        )
+        )[: xres or res, : yres or res, : zres or res]
 
     return _scatter_parallel_impl(
         x, y, z, m, h, res, box_x, box_y, box_z, ntarget, nlevels
-    )
+    )[: xres or res, : yres or res, : zres or res]

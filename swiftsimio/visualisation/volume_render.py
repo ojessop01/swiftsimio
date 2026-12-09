@@ -33,6 +33,7 @@ def render_voxel_grid(
     periodic: bool = True,
     mask: np.ndarray | None = None,
     backend: str = "scatter",
+    fit_region: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     """
@@ -92,6 +93,12 @@ def render_voxel_grid(
         multi-resolution, faster for simulations with wide smoothing-length
         distributions).
 
+    fit_region : bool, optional
+        If ``True``, ``region`` does not need to be cubic and only the voxels needed
+        to cover it are returned. ``resolution`` is the number of (cubic) voxels
+        along the longest side of the region. Default is ``False``, which requires
+        a cubic region.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -101,7 +108,8 @@ def render_voxel_grid(
     -------
     cosmo_array
         Voxel grid with units of project / length^3, of size ``resolution`` x
-        ``resolution`` x ``resolution``. Comoving if ``project`` data are
+        ``resolution`` x ``resolution``, or smaller along the shorter sides of
+        ``region`` if ``fit_region`` is ``True``. Comoving if ``project`` data are
         comoving, else physical.
 
     See Also
@@ -114,16 +122,30 @@ def render_voxel_grid(
         Convenience wrapper for volume rendering gas particles.
     """
     m = _get_projection_field(data, project)
-    region_info = _get_region_info(data, region, require_cubic=True, periodic=periodic)
+    region_info = _get_region_info(
+        data,
+        region,
+        require_cubic=not fit_region,
+        periodic=periodic,
+        include_z_range=fit_region,
+    )
     hsml = backends_get_hsml["sph"](data)
     x, y, z = _get_rotated_and_wrapped_coordinates(
         data, rotation_matrix, rotation_center, periodic
     )
 
     mask = mask if mask is not None else np.s_[...]
-    normed_x = (x[mask] - region_info["x_min"]) / region_info["x_range"]
-    normed_y = (y[mask] - region_info["y_min"]) / region_info["y_range"]
-    normed_z = (z[mask] - region_info["z_min"]) / region_info["z_range"]
+    if fit_region:
+        # use the same scale for all axes so that the voxels are cubic
+        x_scale = y_scale = z_scale = region_info["max_range"]
+    else:
+        # cubic so x_range == y_range == z_range
+        x_scale = region_info["x_range"]
+        y_scale = region_info["y_range"]
+        z_scale = region_info["z_range"]
+    normed_x = (x[mask] - region_info["x_min"]) / x_scale
+    normed_y = (y[mask] - region_info["y_min"]) / y_scale
+    normed_z = (z[mask] - region_info["z_min"]) / z_scale
     if periodic:
         # place everything in the region inside [0, 1], the backend will tile as needed
         normed_x %= region_info["periodic_box_x"]
@@ -135,14 +157,22 @@ def render_voxel_grid(
         y=normed_y,
         z=normed_z,
         m=m[mask],
-        h=hsml[mask] / region_info["x_range"],  # cubic so x_range == y_range == z_range
+        h=hsml[mask] / x_scale,
         res=resolution,
         box_x=region_info["periodic_box_x"],
         box_y=region_info["periodic_box_y"],
         box_z=region_info["periodic_box_z"],
     )
 
-    norm = region_info["x_range"] * region_info["y_range"] * region_info["z_range"]
+    if fit_region:
+        # determine the effective number of voxels for each dimension
+        backend_kwargs.update(
+            xres=int(np.ceil(resolution * region_info["x_range"] / x_scale)),
+            yres=int(np.ceil(resolution * region_info["y_range"] / y_scale)),
+            zres=int(np.ceil(resolution * region_info["z_range"] / z_scale)),
+        )
+
+    norm = x_scale * y_scale * z_scale
     backend_func = (backends_parallel if parallel else backends)[backend]
     image = backend_strip_and_restore_cosmo_and_units(backend_func, norm=norm)(
         **backend_kwargs, **kwargs
@@ -162,6 +192,7 @@ def render_gas(
     periodic: bool = True,
     mask: np.ndarray | None = None,
     backend: str = "scatter",
+    fit_region: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     """
@@ -221,6 +252,12 @@ def render_gas(
         multi-resolution, faster for simulations with wide smoothing-length
         distributions).
 
+    fit_region : bool, optional
+        If ``True``, ``region`` does not need to be cubic and only the voxels needed
+        to cover it are returned. ``resolution`` is the number of (cubic) voxels
+        along the longest side of the region. Default is ``False``, which requires
+        a cubic region.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -230,7 +267,8 @@ def render_gas(
     -------
     cosmo_array
         Voxel grid with units of project / length^3, of size ``resolution`` x
-        ``resolution`` x ``resolution``. Comoving if ``project`` data are
+        ``resolution`` x ``resolution``, or smaller along the shorter sides of
+        ``region`` if ``fit_region`` is ``True``. Comoving if ``project`` data are
         comoving, else physical.
 
     See Also
@@ -251,6 +289,7 @@ def render_gas(
         periodic=periodic,
         mask=mask,
         backend=backend,
+        fit_region=fit_region,
         **kwargs,
     )
 

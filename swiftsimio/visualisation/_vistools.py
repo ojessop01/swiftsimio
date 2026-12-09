@@ -39,6 +39,7 @@ def _get_region_info(
     region: cosmo_array | None,
     require_cubic: bool = False,
     periodic: bool = True,
+    include_z_range: bool = False,
 ) -> dict:
     """
     Unpack the region information into the parameter list we want for backend functions.
@@ -57,6 +58,10 @@ def _get_region_info(
 
     periodic : bool
         If ``True``, set parameters to wrap the periodic box.
+
+    include_z_range : bool
+        If ``True``, ``max_range`` is the longest of all three sides of the region,
+        instead of the longer of the x and y sides.
 
     Returns
     -------
@@ -91,6 +96,8 @@ def _get_region_info(
     y_range = y_max - y_min
     z_range = z_max - z_min
     max_range = np.r_[x_range, y_range].max()
+    if include_z_range:
+        max_range = np.r_[max_range, z_range].max()
 
     if require_cubic and not (
         np.isclose(x_range, y_range) and np.isclose(x_range, z_range)

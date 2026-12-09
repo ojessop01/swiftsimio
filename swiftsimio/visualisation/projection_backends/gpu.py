@@ -203,6 +203,8 @@ def scatter(
     res: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
+    xres: int = 0,
+    yres: int = 0,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot in parallel.
@@ -236,6 +238,16 @@ def scatter(
     box_y : np.float64
         Box size in y, in the same rescaled length units as x and y. Used
         for periodic wrapping.
+
+    xres : int
+        The number of pixels along the x axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
+    yres : int
+        The number of pixels along the y axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
 
     Returns
     -------
@@ -281,7 +293,7 @@ def scatter(
     )
     scatter_gpu[blocks_per_grid, threads_per_block](x, y, m, h, box_x, box_y, output)
 
-    return output.copy_to_host()
+    return output.copy_to_host()[: xres or res, : yres or res]
 
 
 scatter_parallel = scatter

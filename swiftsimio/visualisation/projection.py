@@ -27,6 +27,7 @@ def project_pixel_grid(
     parallel: bool = False,
     backend: str = "fast",
     periodic: bool = True,
+    fit_region: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     r"""
@@ -86,6 +87,11 @@ def project_pixel_grid(
     periodic : bool, optional
         Account for periodic boundary conditions for the simulation box?
         Defaults to ``True``.
+
+    fit_region : bool, optional
+        If ``True``, only create the pixels needed to cover ``region``, instead of
+        creating a square image and trimming it. ``resolution`` is the number of
+        (square) pixels along the longest side of the region. Defaults to ``False``.
 
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
@@ -154,18 +160,20 @@ def project_pixel_grid(
         box_x=region_info["periodic_box_x"],
         box_y=region_info["periodic_box_y"],
     )
-    norm = region_info["max_range"] ** 2
-    backend_func = (backends_parallel if parallel else backends)[backend]
-    image = backend_strip_and_restore_cosmo_and_units(backend_func, norm=norm)(
-        **backend_kwargs, **kwargs
-    )
-
     # determine the effective number of pixels for each dimension
     xres = int(
         np.ceil(resolution * (region_info["x_range"] / region_info["max_range"]))
     )
     yres = int(
         np.ceil(resolution * (region_info["y_range"] / region_info["max_range"]))
+    )
+
+    if fit_region:
+        backend_kwargs.update(xres=xres, yres=yres)
+    norm = region_info["max_range"] ** 2
+    backend_func = (backends_parallel if parallel else backends)[backend]
+    image = backend_strip_and_restore_cosmo_and_units(backend_func, norm=norm)(
+        **backend_kwargs, **kwargs
     )
 
     # trim the image to remove empty pixels
@@ -183,6 +191,7 @@ def project_gas(
     parallel: bool = False,
     backend: str = "fast",
     periodic: bool = True,
+    fit_region: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     r"""
@@ -243,6 +252,11 @@ def project_gas(
         Account for periodic boundary conditions for the simulation box?
         Defaults to ``True``.
 
+    fit_region : bool, optional
+        If ``True``, only create the pixels needed to cover ``region``, instead of
+        creating a square image and trimming it. ``resolution`` is the number of
+        (square) pixels along the longest side of the region. Defaults to ``False``.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -275,5 +289,6 @@ def project_gas(
         rotation_center=rotation_center,
         backend=backend,
         periodic=periodic,
+        fit_region=fit_region,
         **kwargs,
     )

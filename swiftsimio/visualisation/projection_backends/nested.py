@@ -810,6 +810,8 @@ def scatter(
     box_y: np.float64 = np.float64(0.0),
     ntarget: int = 6,
     nlevels: int = 4,
+    xres: int = 0,
+    yres: int = 0,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot using nested multi-resolution scatter.
@@ -850,9 +852,19 @@ def scatter(
     nlevels : int
         Maximum number of coarsening levels in the hierarchy. Default is ``4``.
 
+    xres : int
+        The number of pixels along the x axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
+    yres : int
+        The number of pixels along the y axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
     Returns
     -------
-    np.ndarray[np.float32, shape=(res, res)]
+    np.ndarray[np.float32, shape=(xres, yres)]
         Pixel grid of the projected quantity.
 
     See Also
@@ -862,7 +874,7 @@ def scatter(
     x, y, m, h, res, ntarget, nlevels = _prepare(x, y, m, h, res, ntarget, nlevels)
     return _scatter_serial_chunk(
         x, y, m, h, res, np.float64(box_x), np.float64(box_y), ntarget, nlevels
-    )
+    )[: xres or res, : yres or res]
 
 
 def scatter_parallel(
@@ -875,6 +887,8 @@ def scatter_parallel(
     box_y: np.float64 = np.float64(0.0),
     ntarget: int = 6,
     nlevels: int = 4,
+    xres: int = 0,
+    yres: int = 0,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot using nested multi-resolution scatter in parallel.
@@ -915,9 +929,19 @@ def scatter_parallel(
     nlevels : int
         Maximum number of coarsening levels in the hierarchy. Default is ``4``.
 
+    xres : int
+        The number of pixels along the x axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
+    yres : int
+        The number of pixels along the y axis, no more than ``res``. The
+        full grid is created and then trimmed. Default is ``0``, which uses
+        ``res``.
+
     Returns
     -------
-    np.ndarray[np.float32, shape=(res, res)]
+    np.ndarray[np.float32, shape=(xres, yres)]
         Pixel grid of the projected quantity.
 
     See Also
@@ -929,6 +953,10 @@ def scatter_parallel(
     box_y = np.float64(box_y)
 
     if get_num_threads() == 1:
-        return _scatter_serial_chunk(x, y, m, h, res, box_x, box_y, ntarget, nlevels)
+        return _scatter_serial_chunk(x, y, m, h, res, box_x, box_y, ntarget, nlevels)[
+            : xres or res, : yres or res
+        ]
 
-    return _scatter_parallel_impl(x, y, m, h, res, box_x, box_y, ntarget, nlevels)
+    return _scatter_parallel_impl(x, y, m, h, res, box_x, box_y, ntarget, nlevels)[
+        : xres or res, : yres or res
+    ]

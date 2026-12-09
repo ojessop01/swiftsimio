@@ -32,6 +32,7 @@ from swiftsimio.objects import cosmo_array, cosmo_quantity, a
 from unyt.array import unyt_array
 import unyt
 
+import numba
 import numpy as np
 
 
@@ -413,6 +414,84 @@ class TestProjection:
             else:
                 pytest.skip("CUDA is not available")
 
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("xres, yres", [(32, 12), (12, 32), (12, 0), (0, 12)])
+    @pytest.mark.parametrize("backend", projection_backends.keys())
+    def test_xres_yres(self, backend, xres, yres, parallel):
+        """Check that a non-square image matches the same pixels of a square image."""
+        if backend == "gpu":
+            # https://github.com/SWIFTSIM/swiftsimio/issues/229
+            pytest.xfail("gpu backend currently broken")
+        res = 32
+        rng = np.random.default_rng(1234)
+        n_part = 200
+        # include particles outside of the image and unresolved particles
+        kwargs = dict(
+            x=rng.uniform(-0.2, 1.2, n_part),
+            y=rng.uniform(-0.2, 1.2, n_part),
+            m=rng.uniform(0.5, 1.0, n_part).astype(np.float32),
+            h=(10 ** rng.uniform(-3.5, -0.5, n_part)).astype(np.float32),
+            res=res,
+            box_x=1.5,
+            box_y=1.5,
+        )
+        scatter = (projection_backends_parallel if parallel else projection_backends)[
+            backend
+        ]
+        square_image = scatter(**kwargs)
+        image = scatter(**kwargs, xres=xres, yres=yres)
+
+        assert square_image.shape == (res, res)
+        assert image.shape == (xres or res, yres or res)
+        assert image.any()
+        assert np.allclose(image, square_image[: xres or res, : yres or res])
+
+    @pytest.mark.parametrize("periodic", [False, True])
+    @pytest.mark.parametrize("sides", [(1.0, 1.0), (1.0, 0.25), (0.25, 1.0)])
+    @pytest.mark.parametrize("backend", ["fast", "histogram", "nested"])
+    def test_fit_region(
+        self, backend, sides, periodic, cosmological_volume_only_single_local
+    ):
+        """
+        Check that ``fit_region`` gives the same pixels as the default and a square region.
+
+        This includes their normalisation. The region extends past the edge of the box.
+        """
+        sd = load(cosmological_volume_only_single_local)
+        lbox = sd.metadata.boxsize[0].to_comoving().to_value(unyt.Mpc)
+        res = 64
+        kwargs = dict(resolution=res, backend=backend, periodic=periodic)
+
+        def get_region(x_side, y_side):
+            return cosmo_array(
+                [-0.125, x_side - 0.125, 0.5, y_side + 0.5] * lbox * unyt.Mpc,
+                comoving=True,
+                scale_factor=sd.metadata.a,
+                scale_exponent=1,
+            )
+
+        square_image = project_gas(sd, region=get_region(1.0, 1.0), **kwargs)
+        default_image = project_gas(
+            sd, region=get_region(*sides), fit_region=False, **kwargs
+        )
+        image = project_gas(sd, region=get_region(*sides), fit_region=True, **kwargs)
+
+        xres, yres = (int(side * res) for side in sides)
+        assert image.shape == (xres, yres)
+        assert default_image.shape == (xres, yres)
+        assert image.units == square_image.units
+        assert image.comoving == square_image.comoving
+        assert image.cosmo_factor == square_image.cosmo_factor
+        assert np.allclose(
+            image.to_value(image.units),
+            default_image.to_value(default_image.units),
+        )
+        assert np.allclose(
+            image.to_value(image.units),
+            square_image[:xres, :yres].to_value(image.units),
+            rtol=1e-4,
+        )
+
     @pytest.mark.parametrize(
         "sides, physical",
         [
@@ -557,6 +636,28 @@ class TestNestedProjection:
         data = load(cosmological_volume_only_single_local)
         with pytest.raises(ValueError, match="divisible by 2\\*\\*6=64"):
             project_gas(data, 32, backend="nested", nlevels=6)
+
+    def test_single_thread(self):
+        """Check that the parallel version can be trimmed when using one thread."""
+        kwargs = dict(
+            x=np.array([0.4]),
+            y=np.array([0.4]),
+            m=np.ones(1, dtype=np.float32),
+            h=np.array([0.2], dtype=np.float32),
+            res=16,
+        )
+        image = projection_backends["nested"](**kwargs)
+        num_threads = numba.get_num_threads()
+        numba.set_num_threads(1)
+        try:
+            trimmed_image = projection_backends_parallel["nested"](
+                **kwargs, xres=12, yres=8
+            )
+        finally:
+            numba.set_num_threads(num_threads)
+
+        assert trimmed_image.any()
+        assert np.allclose(trimmed_image, image[:12, :8])
 
 
 class TestSlice:
@@ -1258,6 +1359,104 @@ class TestVolumeRender:
         )
         assert np.isclose(volume.sum(), res**3)
 
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize(
+        "xres, yres, zres",
+        [(16, 8, 5), (5, 16, 8), (8, 5, 16), (8, 0, 0), (0, 8, 0), (0, 0, 8)],
+    )
+    @pytest.mark.parametrize(
+        "backend, backend_kwargs",
+        [("scatter", {}), ("nested", {})],
+    )
+    def test_xres_yres_zres(self, backend, backend_kwargs, xres, yres, zres, parallel):
+        """Check that a non-cubic grid matches the same voxels of a cubic grid."""
+        res = 16
+        rng = np.random.default_rng(1234)
+        n_part = 200
+        # include particles outside of the grid and unresolved particles
+        kwargs = dict(
+            x=rng.uniform(-0.2, 1.2, n_part),
+            y=rng.uniform(-0.2, 1.2, n_part),
+            z=rng.uniform(-0.2, 1.2, n_part),
+            m=rng.uniform(0.5, 1.0, n_part).astype(np.float32),
+            h=(10 ** rng.uniform(-3.0, -0.5, n_part)).astype(np.float32),
+            res=res,
+            box_x=1.5,
+            box_y=1.5,
+            box_z=1.5,
+            **backend_kwargs,
+        )
+        scatter = (
+            volume_render_backends_parallel if parallel else volume_render_backends
+        )[backend]
+        cube = scatter(**kwargs)
+        grid = scatter(**kwargs, xres=xres, yres=yres, zres=zres)
+
+        assert cube.shape == (res, res, res)
+        assert grid.shape == (xres or res, yres or res, zres or res)
+        assert grid.any()
+        assert np.allclose(grid, cube[: xres or res, : yres or res, : zres or res])
+
+    @pytest.mark.parametrize("periodic", [False, True])
+    @pytest.mark.parametrize(
+        "sides",
+        [(1.0, 1.0, 1.0), (1.0, 0.5, 0.25), (0.25, 1.0, 0.5), (0.5, 0.25, 1.0)],
+    )
+    @pytest.mark.parametrize("backend", ["scatter", "nested"])
+    def test_fit_region(
+        self, backend, sides, periodic, cosmological_volume_only_single_local
+    ):
+        """
+        Check that ``fit_region`` gives the same voxels as a cubic region.
+
+        This includes their normalisation. The region extends past the edge of the box.
+        """
+        sd = load(cosmological_volume_only_single_local)
+        lbox = sd.metadata.boxsize[0].to_comoving().to_value(unyt.Mpc)
+        res = 32
+        kwargs = dict(resolution=res, backend=backend, periodic=periodic)
+
+        def get_region(x_side, y_side, z_side):
+            return cosmo_array(
+                [-0.125, x_side - 0.125, 0.5, y_side + 0.5, 0.25, z_side + 0.25]
+                * lbox
+                * unyt.Mpc,
+                comoving=True,
+                scale_factor=sd.metadata.a,
+                scale_exponent=1,
+            )
+
+        cube = render_gas(sd, region=get_region(1.0, 1.0, 1.0), **kwargs)
+        grid = render_gas(sd, region=get_region(*sides), fit_region=True, **kwargs)
+
+        xres, yres, zres = (int(side * res) for side in sides)
+        assert grid.shape == (xres, yres, zres)
+        assert grid.units == cube.units
+        assert grid.comoving == cube.comoving
+        assert grid.cosmo_factor == cube.cosmo_factor
+        assert np.allclose(
+            grid.to_value(grid.units),
+            cube[:xres, :yres, :zres].to_value(grid.units),
+            rtol=1e-4,
+        )
+
+    @pytest.mark.parametrize("backend", ["scatter", "nested"])
+    def test_non_cubic_region_needs_fit_region(
+        self, backend, cosmological_volume_only_single_local
+    ):
+        """Check that non-cubic regions are not allowed by default."""
+        sd = load(cosmological_volume_only_single_local)
+        lbox = sd.metadata.boxsize[0]
+        region = cosmo_array([0 * lbox, lbox, 0 * lbox, lbox, 0 * lbox, 0.5 * lbox])
+        with pytest.raises(AttributeError, match="non-cubic"):
+            render_gas(sd, resolution=16, region=region, backend=backend)
+
+    def test_kwargs_passed_to_backend(self, cosmological_volume_only_single_local):
+        """Extra keyword arguments to render_gas should reach the backend."""
+        sd = load(cosmological_volume_only_single_local)
+        with pytest.raises(ValueError, match="divisible by 2\\*\\*6=64"):
+            render_gas(sd, resolution=32, backend="nested", nlevels=6)
+
 
 class TestNestedVolumeRender:
     """Tests for the nested multi-resolution volume render backend."""
@@ -1377,6 +1576,29 @@ class TestNestedVolumeRender:
         expected[8, 8, 8] = resolution**3
         np.testing.assert_allclose(image, expected)
         np.testing.assert_allclose(image, backend_set["scatter"](**kwargs))
+
+    def test_single_thread(self):
+        """Check that the parallel version can be trimmed when using one thread."""
+        kwargs = dict(
+            x=np.array([0.4]),
+            y=np.array([0.4]),
+            z=np.array([0.4]),
+            m=np.ones(1, dtype=np.float32),
+            h=np.array([0.2], dtype=np.float32),
+            res=16,
+        )
+        image = volume_render_backends["nested"](**kwargs)
+        num_threads = numba.get_num_threads()
+        numba.set_num_threads(1)
+        try:
+            trimmed_image = volume_render_backends_parallel["nested"](
+                **kwargs, xres=12, yres=8, zres=10
+            )
+        finally:
+            numba.set_num_threads(num_threads)
+
+        assert trimmed_image.any()
+        assert np.allclose(trimmed_image, image[:12, :8, :10])
 
 
 def test_selection_render(cosmological_volume_only_single_local):
