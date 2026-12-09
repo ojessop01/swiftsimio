@@ -438,22 +438,6 @@ Two scatter backends are available, selected via the ``backend`` argument to
        backend="scatter",  # the default
    )
 
-The ``"scatter"`` backend evaluates the kernel at the centre of each voxel, so the
-mass of a particle is not exactly conserved if its kernel only covers a few voxels.
-Use ``renormalise=True`` to scale the kernel of each particle so that its mass is
-conserved. This takes longer because the kernel is evaluated twice. Any part of a
-kernel that is outside of the region is still lost.
-
-.. code-block:: python
-
-   mass_grid_renormalised = render_gas(
-       data,
-       resolution=256,
-       project="masses",
-       backend="scatter",
-       renormalise=True,
-   )
-
 Lower-level API
 ---------------
 
