@@ -1978,6 +1978,27 @@ class TestPowerSpectrum:
 class TestProjectionBackends:
     """Unit tests for projection backends by inserting single or very few particles."""
 
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("offset", [(0.5, 0.5), (0.0, 0.5), (0.0, 0.0), (0.1, 0.9)])
+    def test_renormalised_mass_conservation(self, offset, parallel):
+        """Check that the renormalised backend conserves the mass of each particle."""
+        from swiftsimio.visualisation.projection_backends.kernels import kernel_gamma
+
+        res = 16
+        scatter = (projection_backends_parallel if parallel else projection_backends)[
+            "renormalised"
+        ]
+        # kernels that reach the outermost pixels that they are deposited into
+        for support_cells in np.linspace(1.0, 5.0, 41):
+            image = scatter(
+                x=np.array([(8.0 + offset[0]) / res]),
+                y=np.array([(8.0 + offset[1]) / res]),
+                m=np.array([2.0], dtype=np.float32),
+                h=np.array([support_cells / res / kernel_gamma], dtype=np.float32),
+                res=res,
+            )
+            assert np.isclose(image.sum(dtype=np.float64) / res**2, 2.0, rtol=1e-5)
+
     @pytest.mark.parametrize(
         "backend",
         (
