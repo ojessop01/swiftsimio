@@ -162,9 +162,8 @@ Each backend handles ``renormalise=True`` as follows:
 
 + ``"fast"``: evaluates each resolved kernel twice to normalise it.
 + ``"histogram"``: already conserves mass, so the flag has no effect.
-+ ``"renormalised"``: the flag has no effect. This backend also normalises each
-  kernel, but leaves the outermost pixels out of its sum, so ``"fast"`` with
-  ``renormalise=True`` conserves mass more accurately.
++ ``"renormalised"``: already normalises each kernel, so the flag has no effect.
+  Using this backend is equivalent to ``"fast"`` with ``renormalise=True``.
 + ``"reference"``: normalises resolved particles; under-resolved particles are still
   skipped with a message and their mass is not included.
 + ``"subsampled"`` and ``"subsampled_extreme"``: small kernels already conserve mass,
