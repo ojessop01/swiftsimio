@@ -419,8 +419,11 @@ represents the smoothed, volume rendered, version of the data.
 This API is available through
 :obj:`swiftsimio.visualisation.volume_render_backends.backends` and
 :obj:`swiftsimio.visualisation.volume_render_backends.backends_parallel` for parallel
-implementations. The parallel versions use significantly more memory as they allocate
-a thread-local image array for each thread, summing them in the end.
+implementations. The parallel ``"scatter"`` backend splits the grid into slabs along
+x and gives each thread its own slabs, so it uses no more memory than the serial one
+and returns exactly the same grid. The parallel ``"nested"`` backend uses significantly
+more memory, as it allocates a thread-local set of grids for each thread and sums them
+in the end.
 
 To use this function, you will need:
 
