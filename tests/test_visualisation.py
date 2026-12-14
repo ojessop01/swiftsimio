@@ -14,6 +14,10 @@ from swiftsimio.visualisation.volume_render_backends import (
     backends as volume_render_backends,
     backends_parallel as volume_render_backends_parallel,
 )
+from swiftsimio.visualisation.volume_render_backends import (
+    scatter_multiple_fields as scatter_multiple_fields_serial,
+    scatter_multiple_fields_parallel,
+)
 from swiftsimio.visualisation.projection_backends import (
     backends as projection_backends,
     backends_parallel as projection_backends_parallel,
@@ -896,6 +900,59 @@ class TestVolumeRender:
         )
 
         assert np.isclose(image, image_par).all()
+
+        return
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("box_size", [0.0, 1.0])
+    def test_volume_render_multiple_fields(self, parallel, box_size):
+        """Check that rendering several fields at once matches one at a time."""
+        number_of_parts = 1000
+        number_of_fields = 3
+        h_max = np.float32(0.05)
+        resolution = 64
+
+        rng = np.random.default_rng(seed=0)
+        coordinates = rng.random((3, number_of_parts)).astype(np.float64)
+        hsml = rng.random(number_of_parts).astype(np.float32) * h_max
+        # include some kernels small enough to drop to a single cell
+        hsml[::10] = 1e-4
+        masses = rng.random((number_of_fields, number_of_parts)).astype(np.float32)
+
+        if parallel:
+            scatter = volume_render_backends_parallel["scatter"]
+            scatter_multiple_fields = scatter_multiple_fields_parallel
+        else:
+            scatter = volume_render_backends["scatter"]
+            scatter_multiple_fields = scatter_multiple_fields_serial
+
+        images = scatter_multiple_fields(
+            x=coordinates[0],
+            y=coordinates[1],
+            z=coordinates[2],
+            m=masses,
+            h=hsml,
+            res=resolution,
+            box_x=box_size,
+            box_y=box_size,
+            box_z=box_size,
+        )
+
+        assert images.shape == (number_of_fields, resolution, resolution, resolution)
+
+        for field in range(number_of_fields):
+            image = scatter(
+                x=coordinates[0],
+                y=coordinates[1],
+                z=coordinates[2],
+                m=masses[field],
+                h=hsml,
+                res=resolution,
+                box_x=box_size,
+                box_y=box_size,
+                box_z=box_size,
+            )
+            assert np.isclose(images[field], image).all()
 
         return
 
