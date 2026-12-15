@@ -419,33 +419,37 @@ def _scatter_slab(
             mass = m[particle]
             hsml = h[particle]
 
-            # loop over periodic copies of the particle
+            # SWIFT stores hsml as the FWHM.
+            kernel_width = kernel_gamma * hsml
+
+            # The number of cells that this kernel spans
+            cells_spanned = np.int32(1.0 + kernel_width * float_res)
+
+            # loop over periodic copies of the particle, skipping a copy as soon
+            # as one of its coordinates shows that it cannot reach the slab
             for xshift in range(xshift_min, xshift_max):
+                x_pos = x[particle] + xshift * box_x
+                particle_cell_x = np.int32(np.floor(float_res_64 * x_pos))
+                if (
+                    particle_cell_x + cells_spanned < first_cell_x
+                    or particle_cell_x - cells_spanned > last_cell_x - 1
+                ):
+                    continue
                 for yshift in range(yshift_min, yshift_max):
+                    y_pos = y[particle] + yshift * box_y
+                    particle_cell_y = np.int32(np.floor(float_res_64 * y_pos))
+                    if (
+                        particle_cell_y + cells_spanned < 0
+                        or particle_cell_y - cells_spanned > maximal_array_index
+                    ):
+                        continue
                     for zshift in range(zshift_min, zshift_max):
-                        x_pos = x[particle] + xshift * box_x
-                        y_pos = y[particle] + yshift * box_y
                         z_pos = z[particle] + zshift * box_z
-
-                        particle_cell_x = np.int32(np.floor(float_res_64 * x_pos))
-                        particle_cell_y = np.int32(np.floor(float_res_64 * y_pos))
                         particle_cell_z = np.int32(np.floor(float_res_64 * z_pos))
-
-                        # SWIFT stores hsml as the FWHM.
-                        kernel_width = kernel_gamma * hsml
-
-                        # The number of cells that this kernel spans
-                        cells_spanned = np.int32(1.0 + kernel_width * float_res)
-
                         if (
-                            particle_cell_x + cells_spanned < first_cell_x
-                            or particle_cell_x - cells_spanned > last_cell_x - 1
-                            or particle_cell_y + cells_spanned < 0
-                            or particle_cell_y - cells_spanned > maximal_array_index
-                            or particle_cell_z + cells_spanned < 0
+                            particle_cell_z + cells_spanned < 0
                             or particle_cell_z - cells_spanned > maximal_array_index
                         ):
-                            # This copy does not reach the slab
                             continue
 
                         if kernel_width < drop_to_single_cell:
