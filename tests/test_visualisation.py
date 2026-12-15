@@ -901,13 +901,17 @@ class TestVolumeRender:
 
     @pytest.mark.parametrize("box_size", [0.0, 1.0])
     @pytest.mark.parametrize("resolution", [61, 64])
-    def test_volume_parallel_matches_serial_exactly(self, box_size, resolution):
+    @pytest.mark.parametrize("number_of_parts", [2000, 20000])
+    def test_volume_parallel_matches_serial_exactly(
+        self, box_size, resolution, number_of_parts
+    ):
         """Check that the parallel scatter backend gives exactly the serial grid."""
-        number_of_parts = 2000
-
         rng = np.random.default_rng(seed=0)
         # include particles outside [0, 1] whose kernels reach into the grid
         coordinates = rng.uniform(-0.1, 1.1, (3, number_of_parts)).astype(np.float64)
+        # order the particles along x, as snapshots store them cell by cell, so
+        # that blocks of particles are skipped by most threads
+        coordinates = coordinates[:, np.argsort(coordinates[0])]
         # a wide range of kernel sizes, including kernels small enough to drop
         # to a single cell and kernels spanning many slabs
         hsml = np.exp(rng.uniform(np.log(1e-4), np.log(0.2), number_of_parts))

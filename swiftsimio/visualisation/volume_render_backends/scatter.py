@@ -220,21 +220,20 @@ def scatter(
     return image
 
 
-@jit(nopython=True, fastmath=True)
-def _bin_particles_by_slab(
+@jit(nopython=True, fastmath=True, parallel=True)
+def _block_reach(
     x: np.float64,
     h: np.float32,
     res: int,
-    slab_width: int,
-    number_of_slabs: int,
+    block_size: int,
     box_x: np.float64 = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    Find the particles that can contribute to each slab of voxels along x.
+    Find the range of voxels along x that each block of particles can reach.
 
-    Slab ``s`` holds the voxels with ``s * slab_width <= cell_x < (s + 1) *
-    slab_width``. A particle is listed for every slab that the kernel of any of
-    its periodic copies can reach, with one voxel to spare on each side.
+    Block ``b`` holds the particles ``b * block_size`` to ``(b + 1) * block_size - 1``.
+    Particles in snapshots are stored cell by cell, so the particles of a block are
+    close together and the range is usually small.
 
     Parameters
     ----------
@@ -247,11 +246,8 @@ def _bin_particles_by_slab(
     res : int
         The number of voxels along one axis.
 
-    slab_width : int
-        The number of voxels along x in each slab.
-
-    number_of_slabs : int
-        The number of slabs, ``ceil(res / slab_width)``.
+    block_size : int
+        The number of particles in each block.
 
     box_x : np.float64
         Box size in x, in the same rescaled length units as x. Used for periodic
@@ -259,12 +255,13 @@ def _bin_particles_by_slab(
 
     Returns
     -------
-    offsets : np.ndarray[np.int64]
-        Array of length ``number_of_slabs + 1``. The particles that can
-        contribute to slab ``s`` are ``indices[offsets[s] : offsets[s + 1]]``.
+    first_cell : np.ndarray[np.int32]
+        The lowest voxel along x that any particle of each block (or any of its
+        periodic copies) can reach.
 
-    indices : np.ndarray[np.int64]
-        The particle indices for each slab, in increasing order.
+    last_cell : np.ndarray[np.int32]
+        The highest such voxel. ``first_cell > last_cell`` if the block reaches no
+        voxel of the grid.
     """
     float_res = np.float32(res)
     float_res_64 = np.float64(res)
@@ -277,47 +274,36 @@ def _bin_particles_by_slab(
         xshift_min = -1  # x_min is always at x=0
         xshift_max = int(np.ceil(1 / box_x) + 1)  # tile the box to cover [0, 1]
 
-    # Two passes over the particles: count the entries of each slab, then fill
-    # them in. last_particle stops a particle being listed twice for one slab
-    # when several of its periodic copies reach it.
-    offsets = np.zeros(number_of_slabs + 1, dtype=np.int64)
-    last_particle = np.full(number_of_slabs, -1, dtype=np.int64)
-    for fill in range(2):
-        if fill == 1:
-            for slab in range(number_of_slabs):
-                offsets[slab + 1] += offsets[slab]
-            indices = np.empty(offsets[number_of_slabs], dtype=np.int64)
-            next_entry = offsets[:-1].copy()
-            last_particle[:] = -1
-        for particle in range(x.size):
+    number_of_blocks = (x.size + block_size - 1) // block_size
+    first_cell = np.empty(number_of_blocks, dtype=np.int32)
+    last_cell = np.empty(number_of_blocks, dtype=np.int32)
+
+    for block in prange(number_of_blocks):
+        first = np.int32(res)
+        last = np.int32(-1)
+        for particle in range(
+            block * block_size, min((block + 1) * block_size, x.size)
+        ):
+            # The same quantities as in scatter
             kernel_width = kernel_gamma * h[particle]
             cells_spanned = np.int32(1.0 + kernel_width * float_res)
             for xshift in range(xshift_min, xshift_max):
-                x_pos = x[particle] + xshift * box_x
-                particle_cell_x = np.int32(np.floor(float_res_64 * x_pos))
-                first_cell = particle_cell_x - cells_spanned - 1
-                last_cell = particle_cell_x + cells_spanned + 1
-                if last_cell < 0 or first_cell > maximal_array_index:
-                    continue
-                first_slab = max(0, first_cell) // slab_width
-                last_slab = min(maximal_array_index, last_cell) // slab_width
-                for slab in range(first_slab, last_slab + 1):
-                    if last_particle[slab] == particle:
-                        continue
-                    last_particle[slab] = particle
-                    if fill == 0:
-                        offsets[slab + 1] += 1
-                    else:
-                        indices[next_entry[slab]] = particle
-                        next_entry[slab] += 1
+                particle_cell_x = np.int32(
+                    np.floor(float_res_64 * (x[particle] + xshift * box_x))
+                )
+                first = min(first, max(0, particle_cell_x - cells_spanned))
+                last = max(
+                    last, min(maximal_array_index, particle_cell_x + cells_spanned)
+                )
+        first_cell[block] = first
+        last_cell[block] = last
 
-    return offsets, indices
+    return first_cell, last_cell
 
 
 @jit(nopython=True, fastmath=True)
 def _scatter_slab(
     image: np.ndarray,
-    particles: np.ndarray,
     x: np.float64,
     y: np.float64,
     z: np.float64,
@@ -326,6 +312,9 @@ def _scatter_slab(
     res: int,
     first_cell_x: int,
     last_cell_x: int,
+    block_first_cell: np.ndarray,
+    block_last_cell: np.ndarray,
+    block_size: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
     box_z: np.float64 = 0.0,
@@ -334,16 +323,14 @@ def _scatter_slab(
     Add the contributions of some particles to one slab of a voxel grid.
 
     Only the voxels with ``first_cell_x <= cell_x < last_cell_x`` are written to.
-    Each of these voxels receives the same contributions, in the same order, as
-    it would from :func:`scatter` given the particles in increasing order.
+    The particles are taken in order, and blocks of particles that cannot reach
+    the slab are skipped, so each of these voxels receives the same contributions,
+    in the same order, as it would from :func:`scatter`.
 
     Parameters
     ----------
     image : np.ndarray[np.float32, np.float32, np.float32]
         Voxel grid of shape ``(res, res, res)`` to add the contributions to.
-
-    particles : np.ndarray[np.int64]
-        Indices of the particles to deposit, in increasing order.
 
     x : np.ndarray[np.float64]
         Array of x-positions of the particles. Must be bounded by [0, 1].
@@ -368,6 +355,16 @@ def _scatter_slab(
 
     last_cell_x : int
         One past the last voxel along x in the slab.
+
+    block_first_cell : np.ndarray[np.int32]
+        The lowest voxel along x that each block of particles can reach (see
+        :func:`_block_reach`).
+
+    block_last_cell : np.ndarray[np.int32]
+        The highest voxel along x that each block of particles can reach.
+
+    block_size : int
+        The number of particles in each block.
 
     box_x : np.float64
         Box size in x, in the same rescaled length units as x, y and z.
@@ -409,91 +406,102 @@ def _scatter_slab(
         zshift_min = -1  # z_min is always at z=0
         zshift_max = int(np.ceil(1 / box_z) + 1)  # tile the box to cover [0, 1]
 
-    for particle in particles:
-        mass = m[particle]
-        hsml = h[particle]
+    for block in range(block_first_cell.size):
+        if (
+            block_last_cell[block] < first_cell_x
+            or block_first_cell[block] >= last_cell_x
+        ):
+            # No particle of this block reaches the slab
+            continue
+        for particle in range(
+            block * block_size, min((block + 1) * block_size, x.size)
+        ):
+            mass = m[particle]
+            hsml = h[particle]
 
-        # loop over periodic copies of the particle
-        for xshift in range(xshift_min, xshift_max):
-            for yshift in range(yshift_min, yshift_max):
-                for zshift in range(zshift_min, zshift_max):
-                    x_pos = x[particle] + xshift * box_x
-                    y_pos = y[particle] + yshift * box_y
-                    z_pos = z[particle] + zshift * box_z
+            # loop over periodic copies of the particle
+            for xshift in range(xshift_min, xshift_max):
+                for yshift in range(yshift_min, yshift_max):
+                    for zshift in range(zshift_min, zshift_max):
+                        x_pos = x[particle] + xshift * box_x
+                        y_pos = y[particle] + yshift * box_y
+                        z_pos = z[particle] + zshift * box_z
 
-                    particle_cell_x = np.int32(np.floor(float_res_64 * x_pos))
-                    particle_cell_y = np.int32(np.floor(float_res_64 * y_pos))
-                    particle_cell_z = np.int32(np.floor(float_res_64 * z_pos))
+                        particle_cell_x = np.int32(np.floor(float_res_64 * x_pos))
+                        particle_cell_y = np.int32(np.floor(float_res_64 * y_pos))
+                        particle_cell_z = np.int32(np.floor(float_res_64 * z_pos))
 
-                    # SWIFT stores hsml as the FWHM.
-                    kernel_width = kernel_gamma * hsml
+                        # SWIFT stores hsml as the FWHM.
+                        kernel_width = kernel_gamma * hsml
 
-                    # The number of cells that this kernel spans
-                    cells_spanned = np.int32(1.0 + kernel_width * float_res)
+                        # The number of cells that this kernel spans
+                        cells_spanned = np.int32(1.0 + kernel_width * float_res)
 
-                    if (
-                        particle_cell_x + cells_spanned < first_cell_x
-                        or particle_cell_x - cells_spanned > last_cell_x - 1
-                        or particle_cell_y + cells_spanned < 0
-                        or particle_cell_y - cells_spanned > maximal_array_index
-                        or particle_cell_z + cells_spanned < 0
-                        or particle_cell_z - cells_spanned > maximal_array_index
-                    ):
-                        # This copy does not reach the slab
-                        continue
-
-                    if kernel_width < drop_to_single_cell:
                         if (
-                            particle_cell_x >= first_cell_x
-                            and particle_cell_x < last_cell_x
-                            and particle_cell_y >= 0
-                            and particle_cell_y <= maximal_array_index
-                            and particle_cell_z >= 0
-                            and particle_cell_z <= maximal_array_index
+                            particle_cell_x + cells_spanned < first_cell_x
+                            or particle_cell_x - cells_spanned > last_cell_x - 1
+                            or particle_cell_y + cells_spanned < 0
+                            or particle_cell_y - cells_spanned > maximal_array_index
+                            or particle_cell_z + cells_spanned < 0
+                            or particle_cell_z - cells_spanned > maximal_array_index
                         ):
-                            image[
-                                particle_cell_x, particle_cell_y, particle_cell_z
-                            ] += mass * inverse_cell_volume
-                    else:
-                        # Only the cells of the kernel that lie in the slab
-                        for cell_x in range(
-                            max(first_cell_x, particle_cell_x - cells_spanned),
-                            min(particle_cell_x + cells_spanned + 1, last_cell_x),
-                        ):
-                            distance_x = (
-                                np.float32(cell_x) + 0.5
-                            ) * pixel_width - np.float32(x_pos)
-                            distance_x_2 = distance_x * distance_x
-                            for cell_y in range(
-                                max(0, particle_cell_y - cells_spanned),
-                                min(
-                                    particle_cell_y + cells_spanned + 1,
-                                    maximal_array_index + 1,
-                                ),
+                            # This copy does not reach the slab
+                            continue
+
+                        if kernel_width < drop_to_single_cell:
+                            if (
+                                particle_cell_x >= first_cell_x
+                                and particle_cell_x < last_cell_x
+                                and particle_cell_y >= 0
+                                and particle_cell_y <= maximal_array_index
+                                and particle_cell_z >= 0
+                                and particle_cell_z <= maximal_array_index
                             ):
-                                distance_y = (
-                                    np.float32(cell_y) + 0.5
-                                ) * pixel_width - np.float32(y_pos)
-                                distance_y_2 = distance_y * distance_y
-                                for cell_z in range(
-                                    max(0, particle_cell_z - cells_spanned),
+                                image[
+                                    particle_cell_x, particle_cell_y, particle_cell_z
+                                ] += mass * inverse_cell_volume
+                        else:
+                            # Only the cells of the kernel that lie in the slab
+                            for cell_x in range(
+                                max(first_cell_x, particle_cell_x - cells_spanned),
+                                min(particle_cell_x + cells_spanned + 1, last_cell_x),
+                            ):
+                                distance_x = (
+                                    np.float32(cell_x) + 0.5
+                                ) * pixel_width - np.float32(x_pos)
+                                distance_x_2 = distance_x * distance_x
+                                for cell_y in range(
+                                    max(0, particle_cell_y - cells_spanned),
                                     min(
-                                        particle_cell_z + cells_spanned + 1,
+                                        particle_cell_y + cells_spanned + 1,
                                         maximal_array_index + 1,
                                     ),
                                 ):
-                                    distance_z = (
-                                        np.float32(cell_z) + 0.5
-                                    ) * pixel_width - np.float32(z_pos)
-                                    distance_z_2 = distance_z * distance_z
+                                    distance_y = (
+                                        np.float32(cell_y) + 0.5
+                                    ) * pixel_width - np.float32(y_pos)
+                                    distance_y_2 = distance_y * distance_y
+                                    for cell_z in range(
+                                        max(0, particle_cell_z - cells_spanned),
+                                        min(
+                                            particle_cell_z + cells_spanned + 1,
+                                            maximal_array_index + 1,
+                                        ),
+                                    ):
+                                        distance_z = (
+                                            np.float32(cell_z) + 0.5
+                                        ) * pixel_width - np.float32(z_pos)
+                                        distance_z_2 = distance_z * distance_z
 
-                                    r = np.sqrt(
-                                        distance_x_2 + distance_y_2 + distance_z_2
-                                    )
+                                        r = np.sqrt(
+                                            distance_x_2 + distance_y_2 + distance_z_2
+                                        )
 
-                                    kernel_eval = kernel(r, kernel_width)
+                                        kernel_eval = kernel(r, kernel_width)
 
-                                    image[cell_x, cell_y, cell_z] += mass * kernel_eval
+                                        image[cell_x, cell_y, cell_z] += (
+                                            mass * kernel_eval
+                                        )
 
     return
 
@@ -568,40 +576,37 @@ def scatter_parallel(
 
     Notes
     -----
-    The grid is split into slabs along x, and each thread writes only to the
-    voxels of its own slabs, so no copies of the grid are needed and the memory
-    used does not depend on the number of threads. Each voxel receives the same
-    contributions in the same order as in :func:`scatter`, so the result is
-    identical to it. Thread ``t`` takes slabs ``t``, ``t + NUM_THREADS``, ...,
-    so that dense regions are shared between the threads.
+    The grid is split into one slab of voxel planes along x per thread, and each
+    thread writes only to the voxels of its own slab, so no copies of the grid are
+    needed and the memory used does not depend on the number of threads. Each
+    thread goes through the particles in order, skipping blocks of particles that
+    cannot reach its slab, so each voxel receives the same contributions in the
+    same order as in :func:`scatter` and the result is identical to it.
     """
     image = np.zeros((res, res, res), dtype=np.float32)
 
-    # About eight slabs per thread, so that slabs through dense regions are
-    # shared out evenly between the threads
-    slab_width = max(1, res // (8 * NUM_THREADS))
-    number_of_slabs = (res + slab_width - 1) // slab_width
-
-    offsets, indices = _bin_particles_by_slab(
-        x, h, res, slab_width, number_of_slabs, box_x
-    )
+    # The range of voxels along x that each block of particles can reach, so that
+    # each thread can skip the blocks that do not reach its slab
+    block_size = 4096
+    block_first_cell, block_last_cell = _block_reach(x, h, res, block_size, box_x)
 
     for thread in prange(NUM_THREADS):
-        for slab in range(thread, number_of_slabs, NUM_THREADS):
-            _scatter_slab(
-                image,
-                indices[offsets[slab] : offsets[slab + 1]],
-                x,
-                y,
-                z,
-                m,
-                h,
-                res,
-                slab * slab_width,
-                min((slab + 1) * slab_width, res),
-                box_x,
-                box_y,
-                box_z,
-            )
+        _scatter_slab(
+            image,
+            x,
+            y,
+            z,
+            m,
+            h,
+            res,
+            (res * thread) // NUM_THREADS,
+            (res * (thread + 1)) // NUM_THREADS,
+            block_first_cell,
+            block_last_cell,
+            block_size,
+            box_x,
+            box_y,
+            box_z,
+        )
 
     return image
