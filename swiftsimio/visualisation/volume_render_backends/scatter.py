@@ -291,10 +291,13 @@ def _block_reach(
                 particle_cell_x = np.int32(
                     np.floor(float_res_64 * (x[particle] + xshift * box_x))
                 )
-                first = min(first, max(0, particle_cell_x - cells_spanned))
-                last = max(
-                    last, min(maximal_array_index, particle_cell_x + cells_spanned)
-                )
+                first_reached = max(0, particle_cell_x - cells_spanned)
+                last_reached = min(maximal_array_index, particle_cell_x + cells_spanned)
+                if first_reached > last_reached:
+                    # This periodic copy does not reach the grid
+                    continue
+                first = min(first, first_reached)
+                last = max(last, last_reached)
         first_cell[block] = first
         last_cell[block] = last
 

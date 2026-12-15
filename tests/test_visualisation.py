@@ -14,6 +14,7 @@ from swiftsimio.visualisation.volume_render_backends import (
     backends as volume_render_backends,
     backends_parallel as volume_render_backends_parallel,
 )
+from swiftsimio.visualisation.volume_render_backends.scatter import _block_reach
 from swiftsimio.visualisation.projection_backends import (
     backends as projection_backends,
     backends_parallel as projection_backends_parallel,
@@ -933,6 +934,24 @@ class TestVolumeRender:
         image_par = volume_render_backends_parallel["scatter"](**kwargs)
 
         assert np.array_equal(image, image_par)
+
+        return
+
+    @pytest.mark.parametrize("box_size", [0.0, 1.0])
+    def test_volume_parallel_block_reach(self, box_size):
+        """Check that blocks of nearby particles only reach nearby voxels."""
+        resolution = 64
+        block_size = 16
+        # 64 blocks of particles, each block in a narrow band in x
+        x = np.repeat(np.linspace(0.05, 0.95, 64), block_size)
+        hsml = np.full(x.size, 0.01, dtype=np.float32)
+
+        first_cell, last_cell = _block_reach(x, hsml, resolution, block_size, box_size)
+
+        # A kernel of 0.01 spans at most two voxels either side of the particle,
+        # so no block reaches more than a few voxels, with or without periodic
+        # copies of the particles
+        assert np.all(last_cell - first_cell <= 4)
 
         return
 
