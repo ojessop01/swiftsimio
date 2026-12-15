@@ -532,6 +532,7 @@ def _scatter_particles(
                 for zshift in range(local_z_min, local_z_max):
                     z_pos = original_z + zshift * box_z
                     copy_prefactor = weighted_prefactor
+                    copy_radius_64 = radius_cells_64
                     if renormalise:
                         if np.float32(radius_cells_64) >= np.float32(
                             0.8660254037844386
@@ -542,7 +543,13 @@ def _scatter_particles(
                                 np.float64(level_res) * z_pos,
                                 radius_cells_64,
                             )
-                            copy_prefactor = mass_icv / kernel_sum
+                            if kernel_sum < np.float32(1e-6):
+                                # The kernel misses, or only just reaches, the
+                                # nearest cell centre, so deposit everything in
+                                # the cell with the particle.
+                                copy_radius_64 = 0.0
+                            else:
+                                copy_prefactor = mass_icv / kernel_sum
                     _deposit_particle_flat(
                         destination,
                         level_offset,
@@ -553,7 +560,7 @@ def _scatter_particles(
                         z_pos,
                         mass_icv,
                         copy_prefactor,
-                        radius_cells_64,
+                        copy_radius_64,
                         level,
                         bounds_min,
                         bounds_max,

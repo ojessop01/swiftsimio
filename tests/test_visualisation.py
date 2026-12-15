@@ -1508,6 +1508,26 @@ class TestRenormalise:
         assert np.isclose(renorm.sum(dtype=np.float64) / res**2, 2.0, rtol=1e-5)
 
     @pytest.mark.parametrize("parallel", [False, True])
+    def test_nested_3d_zero_kernel_sum(self, parallel):
+        """Check that a 3D kernel that only just reaches a cell centre keeps its mass."""
+        res = 8
+        # kernel radius equal to half the diagonal of a cell, particle on a cell corner
+        h = np.array([np.sqrt(3.0) / 2.0 / res / kernel_gamma_3d], dtype=np.float32)
+        scatter = self.TABLES[3, parallel]["nested"]
+        grid = scatter(
+            x=np.array([0.5]),
+            y=np.array([0.5]),
+            z=np.array([0.5]),
+            m=np.ones(1, dtype=np.float32),
+            h=h,
+            res=res,
+            nlevels=0,
+            renormalise=True,
+        )
+        assert np.isfinite(grid).all()
+        assert np.isclose(grid.sum(dtype=np.float64) / res**3, 1.0, rtol=1e-5)
+
+    @pytest.mark.parametrize("parallel", [False, True])
     def test_nested_2d_tiny_kernel_sum(self, parallel):
         """Check 2D nested kernels that only just reach a cell centre conserve mass."""
         res = 16
