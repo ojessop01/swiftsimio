@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from swiftsimio import load
-from swiftsimio.optional_packages import CUDA_AVAILABLE
 from swiftsimio.visualisation import project_gas, render_gas, slice_gas
 from swiftsimio.visualisation.kernels import (
     get_kernel_id,
@@ -247,8 +246,6 @@ def test_specialised_backends_match_direct_calls(kernel_id):
         (volume_render_backends["scatter"], (x, y, z, m, h, 16, 1.0, 1.0, 1.0)),
         (volume_render_backends["nested"], (x, y, z, m, h, 16, 1.0, 1.0, 1.0)),
     ]
-    if CUDA_AVAILABLE:
-        cases.append((projection_backends["gpu"], (x, y, m, h, 64, 1.0, 1.0)))
     for backend, args in cases:
         specialised = specialise_for_kernel(backend, kernel_names[kernel_id])
         assert specialise_for_kernel(backend, kernel_id) is specialised
@@ -287,9 +284,12 @@ def test_frontends_accept_kernel(cosmological_volume_only_single_local):
     )
 
 
-def test_backend_without_kernel_choice():
+@pytest.mark.parametrize("backend", ["histogram", "gpu"])
+def test_backend_without_kernel_choice(backend):
     """A backend without a kernel_id argument rejects other kernels."""
-    histogram = projection_backends["histogram"]
-    assert specialise_for_kernel(histogram, "wendland_C2") is histogram
+    # The gpu backend is broken (https://github.com/SWIFTSIM/swiftsimio/issues/229),
+    # so it is left with Wendland-C2 only.
+    function = projection_backends[backend]
+    assert specialise_for_kernel(function, "wendland_C2") is function
     with pytest.raises(ValueError, match="only supports"):
-        specialise_for_kernel(histogram, "cubic_spline")
+        specialise_for_kernel(function, "cubic_spline")

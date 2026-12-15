@@ -34,8 +34,8 @@ try:
 except (ImportError, ModuleNotFoundError):
     NUMBA_AVAILABLE = False
 
-# The kernel shapes are plain Python functions that numba can also compile, both
-# inside the CPU backends and in the GPU backend.
+# The kernel shapes are plain Python functions that numba can also compile inside
+# the backends.
 _jitable = register_jitable(fastmath=True) if NUMBA_AVAILABLE else (lambda f: f)
 
 __all__ = [

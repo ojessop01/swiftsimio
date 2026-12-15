@@ -96,7 +96,8 @@ def project_pixel_grid(
         :mod:`swiftsimio.visualisation.kernels`). Defaults to ``"wendland_C2"``.
         To use the kernel the simulation was run with, pass
         ``data.metadata.hydro_scheme["Kernel function"]``. Ignored by the
-        ``"histogram"`` backend.
+        ``"histogram"`` backend. The ``"gpu"`` backend only supports
+        ``"wendland_C2"``.
 
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
@@ -264,7 +265,8 @@ def project_gas(
         :mod:`swiftsimio.visualisation.kernels`). Defaults to ``"wendland_C2"``.
         To use the kernel the simulation was run with, pass
         ``data.metadata.hydro_scheme["Kernel function"]``. Ignored by the
-        ``"histogram"`` backend.
+        ``"histogram"`` backend. The ``"gpu"`` backend only supports
+        ``"wendland_C2"``.
 
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,

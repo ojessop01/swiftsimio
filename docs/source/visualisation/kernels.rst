@@ -50,7 +50,10 @@ with can be used directly:
    )
 
 The ``kernel`` argument works with every backend that uses a kernel, including
-``nested`` and ``gpu``. The ``histogram`` projection backend and the
+``nested``, except the ``gpu`` projection backend. That backend is currently
+broken (see `issue #229 <https://github.com/SWIFTSIM/swiftsimio/issues/229>`_)
+and only supports Wendland-C2; asking it for another kernel raises a
+``ValueError``. The ``histogram`` projection backend and the
 ``nearest_neighbours`` slice backend do not use a kernel and ignore it.
 
 Low-level API
