@@ -63,6 +63,59 @@ from swiftsimio.visualisation.projection_backends.kernels import (
 )
 
 
+@njit(fastmath=True, cache=True, nogil=True, boundscheck=False, error_model="numpy")
+def _kernel_sum_2d(
+    scaled_x_64: np.float64,
+    scaled_y_64: np.float64,
+    radius_cells_64: np.float64,
+) -> np.float32:
+    """
+    Sum the unnormalised kernel shape over all covered cells, including outside the grid.
+
+    Parameters
+    ----------
+    scaled_x_64 : float64
+        Particle x coordinate in cell-index space.
+    scaled_y_64 : float64
+        Particle y coordinate in cell-index space.
+    radius_cells_64 : float64
+        Kernel support radius in cell units.
+
+    Returns
+    -------
+    float32
+        Sum of ``(1 - r/H)**4 * (1 + 4*r/H)`` over all cells in support.
+    """
+    x_start = np.int32(floor(scaled_x_64 - radius_cells_64 - 0.5)) + 1
+    x_stop = np.int32(ceil(scaled_x_64 + radius_cells_64 - 0.5))
+    scaled_y_f32 = np.float32(scaled_y_64)
+    radius_cells_2_64 = radius_cells_64 * radius_cells_64
+    inverse_radius_cells = np.float32(1.0) / np.float32(radius_cells_64)
+    kernel_sum = np.float32(0.0)
+    dx_64 = np.float64(x_start) + 0.5 - scaled_x_64
+    dx = np.float32(dx_64)
+    for _cell_x in range(x_start, x_stop):
+        dx_2 = dx * dx
+        rem_x_64 = sqrt(max(0.0, radius_cells_2_64 - dx_64 * dx_64))
+        tight_y_start = np.int32(floor(scaled_y_64 - rem_x_64 - 0.5)) + 1
+        tight_y_stop = np.int32(ceil(scaled_y_64 + rem_x_64 - 0.5))
+        if tight_y_start < tight_y_stop:
+            dy = np.float32(tight_y_start) + np.float32(0.5) - scaled_y_f32
+            for _cell_y in range(tight_y_start, tight_y_stop):
+                ratio = sqrt(dx_2 + dy * dy) * inverse_radius_cells
+                one_minus_ratio = np.float32(1.0) - ratio
+                one_minus_ratio_2 = one_minus_ratio * one_minus_ratio
+                kernel_sum += (
+                    one_minus_ratio_2
+                    * one_minus_ratio_2
+                    * (np.float32(1.0) + np.float32(4.0) * ratio)
+                )
+                dy += np.float32(1.0)
+        dx_64 += 1.0
+        dx += np.float32(1.0)
+    return kernel_sum
+
+
 @njit(
     fastmath=True,
     cache=True,
@@ -261,6 +314,7 @@ def _scatter_particles(
     box_y: np.float64,
     bounds_min: NDArray[np.int32],
     bounds_max: NDArray[np.int32],
+    renormalise: bool = False,
 ) -> None:
     """
     Scatter all active particles onto their assigned hierarchy level.
@@ -301,6 +355,8 @@ def _scatter_particles(
         Per-level bounding-box minimum (updated in-place).
     bounds_max : np.ndarray[int32, shape=(nlevels+1, 2)]
         Per-level bounding-box maximum (updated in-place).
+    renormalise : bool
+        If ``True``, normalise each particle's kernel over all covered cells.
     """
     finest_cells = finest.size
 
@@ -374,15 +430,32 @@ def _scatter_particles(
         for xshift in range(local_x_min, local_x_max):
             x_pos = original_x + xshift * box_x
             for yshift in range(local_y_min, local_y_max):
+                y_pos = original_y + yshift * box_y
+                copy_prefactor = weighted_prefactor
+                copy_radius_64 = radius_cells_64
+                if renormalise:
+                    if np.float32(radius_cells_64) >= np.float32(0.5):
+                        kernel_sum = _kernel_sum_2d(
+                            np.float64(level_res) * x_pos,
+                            np.float64(level_res) * y_pos,
+                            radius_cells_64,
+                        )
+                        if kernel_sum < np.float32(1e-6):
+                            # The kernel misses, or only just reaches, the nearest
+                            # cell centre. Dividing by such a small sum is inaccurate,
+                            # so deposit everything in the cell with the particle.
+                            copy_radius_64 = 0.0
+                        else:
+                            copy_prefactor = mass_ica / kernel_sum
                 _deposit_particle_flat(
                     destination,
                     level_offset,
                     level_res,
                     x_pos,
-                    original_y + yshift * box_y,
+                    y_pos,
                     mass_ica,
-                    weighted_prefactor,
-                    radius_cells_64,
+                    copy_prefactor,
+                    copy_radius_64,
                     level,
                     bounds_min,
                     bounds_max,
@@ -584,6 +657,7 @@ def _scatter_serial_chunk(
     box_y: np.float64,
     ntarget: int,
     nlevels: int,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Run the complete serial nested scatter pipeline on one particle chunk.
@@ -613,6 +687,8 @@ def _scatter_serial_chunk(
         Target kernel support radius, in cells, at the assigned level.
     nlevels : int
         Maximum hierarchy depth.
+    renormalise : bool
+        If ``True``, normalise each particle's kernel over all covered cells.
 
     Returns
     -------
@@ -642,21 +718,40 @@ def _scatter_serial_chunk(
         bounds_min[level, 0] = lr
         bounds_min[level, 1] = lr
 
-    _scatter_particles(
-        x,
-        y,
-        m,
-        h,
-        level_index,
-        level_offsets,
-        level_resolutions,
-        finest,
-        coarse,
-        box_x,
-        box_y,
-        bounds_min,
-        bounds_max,
-    )
+    # Omit renormalise when False so Numba compiles the default loop unchanged.
+    if renormalise:
+        _scatter_particles(
+            x,
+            y,
+            m,
+            h,
+            level_index,
+            level_offsets,
+            level_resolutions,
+            finest,
+            coarse,
+            box_x,
+            box_y,
+            bounds_min,
+            bounds_max,
+            True,
+        )
+    else:
+        _scatter_particles(
+            x,
+            y,
+            m,
+            h,
+            level_index,
+            level_offsets,
+            level_resolutions,
+            finest,
+            coarse,
+            box_x,
+            box_y,
+            bounds_min,
+            bounds_max,
+        )
 
     _collapse_serial_flat(
         finest,
@@ -681,6 +776,7 @@ def _scatter_parallel_impl(
     box_y: np.float64 = np.float64(0.0),
     ntarget: int = 6,
     nlevels: int = 4,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Parallel nested multi-resolution scatter.
@@ -711,6 +807,8 @@ def _scatter_parallel_impl(
         Target kernel support radius, in cells.
     nlevels : int
         Maximum hierarchy depth.
+    renormalise : bool
+        If ``True``, normalise each particle's kernel over all covered cells.
 
     Returns
     -------
@@ -740,6 +838,7 @@ def _scatter_parallel_impl(
             box_y,
             ntarget,
             nlevels,
+            renormalise,
         )
     return output
 
@@ -810,6 +909,7 @@ def scatter(
     box_y: np.float64 = np.float64(0.0),
     ntarget: int = 6,
     nlevels: int = 4,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot using nested multi-resolution scatter.
@@ -850,6 +950,11 @@ def scatter(
     nlevels : int
         Maximum number of coarsening levels in the hierarchy. Default is ``4``.
 
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        cells at its hierarchy level (including those outside of the grid) times
+        the cell area is one. Default is ``False``.
+
     Returns
     -------
     np.ndarray[np.float32, shape=(res, res)]
@@ -861,7 +966,16 @@ def scatter(
     """
     x, y, m, h, res, ntarget, nlevels = _prepare(x, y, m, h, res, ntarget, nlevels)
     return _scatter_serial_chunk(
-        x, y, m, h, res, np.float64(box_x), np.float64(box_y), ntarget, nlevels
+        x,
+        y,
+        m,
+        h,
+        res,
+        np.float64(box_x),
+        np.float64(box_y),
+        ntarget,
+        nlevels,
+        renormalise,
     )
 
 
@@ -875,6 +989,7 @@ def scatter_parallel(
     box_y: np.float64 = np.float64(0.0),
     ntarget: int = 6,
     nlevels: int = 4,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot using nested multi-resolution scatter in parallel.
@@ -915,6 +1030,11 @@ def scatter_parallel(
     nlevels : int
         Maximum number of coarsening levels in the hierarchy. Default is ``4``.
 
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        cells at its hierarchy level (including those outside of the grid) times
+        the cell area is one. Default is ``False``.
+
     Returns
     -------
     np.ndarray[np.float32, shape=(res, res)]
@@ -929,6 +1049,10 @@ def scatter_parallel(
     box_y = np.float64(box_y)
 
     if get_num_threads() == 1:
-        return _scatter_serial_chunk(x, y, m, h, res, box_x, box_y, ntarget, nlevels)
+        return _scatter_serial_chunk(
+            x, y, m, h, res, box_x, box_y, ntarget, nlevels, renormalise
+        )
 
-    return _scatter_parallel_impl(x, y, m, h, res, box_x, box_y, ntarget, nlevels)
+    return _scatter_parallel_impl(
+        x, y, m, h, res, box_x, box_y, ntarget, nlevels, renormalise
+    )

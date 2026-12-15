@@ -33,6 +33,7 @@ def render_voxel_grid(
     periodic: bool = True,
     mask: np.ndarray | None = None,
     backend: str = "scatter",
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     """
@@ -92,6 +93,11 @@ def render_voxel_grid(
         multi-resolution, faster for simulations with wide smoothing-length
         distributions).
 
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        voxels that it covers (including those outside of the grid) times the
+        voxel volume is one. Default is ``False``.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -142,6 +148,9 @@ def render_voxel_grid(
         box_z=region_info["periodic_box_z"],
     )
 
+    if renormalise:
+        backend_kwargs["renormalise"] = True
+
     norm = region_info["x_range"] * region_info["y_range"] * region_info["z_range"]
     backend_func = (backends_parallel if parallel else backends)[backend]
     image = backend_strip_and_restore_cosmo_and_units(backend_func, norm=norm)(
@@ -162,6 +171,7 @@ def render_gas(
     periodic: bool = True,
     mask: np.ndarray | None = None,
     backend: str = "scatter",
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     """
@@ -221,6 +231,11 @@ def render_gas(
         multi-resolution, faster for simulations with wide smoothing-length
         distributions).
 
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        voxels that it covers (including those outside of the grid) times the
+        voxel volume is one. Default is ``False``.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -251,6 +266,7 @@ def render_gas(
         periodic=periodic,
         mask=mask,
         backend=backend,
+        renormalise=renormalise,
         **kwargs,
     )
 

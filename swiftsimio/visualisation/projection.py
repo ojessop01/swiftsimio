@@ -27,6 +27,7 @@ def project_pixel_grid(
     parallel: bool = False,
     backend: str = "fast",
     periodic: bool = True,
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     r"""
@@ -86,6 +87,11 @@ def project_pixel_grid(
     periodic : bool, optional
         Account for periodic boundary conditions for the simulation box?
         Defaults to ``True``.
+
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        pixels that it covers (including those outside of the image) times the
+        pixel area is one. Defaults to ``False``.
 
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
@@ -154,6 +160,8 @@ def project_pixel_grid(
         box_x=region_info["periodic_box_x"],
         box_y=region_info["periodic_box_y"],
     )
+    if renormalise:
+        backend_kwargs["renormalise"] = True
     norm = region_info["x_range"] * region_info["y_range"]
     backend_func = (backends_parallel if parallel else backends)[backend]
     image = backend_strip_and_restore_cosmo_and_units(backend_func, norm=norm)(
@@ -183,6 +191,7 @@ def project_gas(
     parallel: bool = False,
     backend: str = "fast",
     periodic: bool = True,
+    renormalise: bool = False,
     **kwargs: dict[str, Any],
 ) -> cosmo_array:
     r"""
@@ -243,6 +252,11 @@ def project_gas(
         Account for periodic boundary conditions for the simulation box?
         Defaults to ``True``.
 
+    renormalise : bool, optional
+        If ``True``, scale the kernel of each particle so that its sum over all
+        pixels that it covers (including those outside of the image) times the
+        pixel area is one. Defaults to ``False``.
+
     **kwargs : dict[str, Any]
         Additional keyword arguments passed through to the backend function,
         for example ``ntarget`` and ``nlevels`` for ``backend="nested"``. See
@@ -275,5 +289,6 @@ def project_gas(
         rotation_center=rotation_center,
         backend=backend,
         periodic=periodic,
+        renormalise=renormalise,
         **kwargs,
     )

@@ -19,6 +19,9 @@ from swiftsimio.visualisation.projection_backends.kernels import (
     kernel_constant,
     kernel_gamma,
 )
+from swiftsimio.visualisation.projection_backends.subsampled import (
+    _kernel_sum_subsampled,
+)
 
 kernel_constant = np.float64(kernel_constant)
 kernel_gamma = np.float64(kernel_gamma)
@@ -33,6 +36,7 @@ def scatter(
     res: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot.
@@ -66,6 +70,11 @@ def scatter(
     box_y : np.float64
         Box size in y, in the same rescaled length units as x and y. Used
         for periodic wrapping.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        pixels (including those outside of the image) times the pixel area is
+        one. Default is ``False``.
 
     Returns
     -------
@@ -263,6 +272,24 @@ def scatter(
                         inv_float_subsample_factor * inv_float_subsample_factor
                     )
 
+                    weight = float_mass
+                    if renormalise:
+                        kernel_sum = _kernel_sum_subsampled(
+                            x_pos,
+                            y_pos,
+                            particle_cell_x,
+                            particle_cell_y,
+                            cells_spanned,
+                            pixel_width,
+                            kernel_width,
+                            subsample_factor,
+                            inv_float_subsample_factor,
+                        )
+                        weight = float_mass * (
+                            inverse_cell_area
+                            / (kernel_sum * inv_float_subsample_factor_square)
+                        )
+
                     # Now we loop over the square of cells that the kernel lives in
                     for cell_x in range(
                         # Ensure that the lowest x value is 0, otherwise we'll segfault
@@ -314,9 +341,7 @@ def scatter(
                                     kernel_eval += kernel(r, kernel_width)
 
                             image[cell_x, cell_y] += (
-                                float_mass
-                                * kernel_eval
-                                * inv_float_subsample_factor_square
+                                weight * kernel_eval * inv_float_subsample_factor_square
                             )
 
     return image
@@ -331,6 +356,7 @@ def scatter_parallel(
     res: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Parallel implementation of scatter.
@@ -365,6 +391,11 @@ def scatter_parallel(
     box_y : np.float64
         Box size in y, in the same rescaled length units as x and y. Used
         for periodic wrapping.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        pixels (including those outside of the image) times the pixel area is
+        one. Default is ``False``.
 
     Returns
     -------
@@ -412,6 +443,7 @@ def scatter_parallel(
             res=res,
             box_x=box_x,
             box_y=box_y,
+            renormalise=renormalise,
         )
 
     return output
