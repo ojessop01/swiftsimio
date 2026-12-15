@@ -27,6 +27,7 @@ def scatter(
     res: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted scatter plot.
@@ -60,6 +61,11 @@ def scatter(
     box_y : np.float64
         Box size in y, in the same rescaled length units as x and y. Used
         for periodic wrapping.
+
+    renormalise : bool
+        Accepted for compatibility with the other backends. Has no effect,
+        because this backend already normalises each kernel in the same way as
+        ``fast`` with ``renormalise=True``. Default is ``False``.
 
     Returns
     -------
@@ -151,8 +157,8 @@ def scatter(
                     normalisation = np.float32(0.0)
 
                     for cell_x in range(
-                        particle_cell_x - cells_spanned + 1,
-                        particle_cell_x + cells_spanned,
+                        particle_cell_x - cells_spanned,
+                        particle_cell_x + cells_spanned + 1,
                     ):
                         # The distance in x to our new favourite cell -- remember that our
                         # x, y are all in a box of [0, 1]; calculate the distance to the
@@ -162,8 +168,8 @@ def scatter(
                         ) * pixel_width - np.float32(x_pos)
                         distance_x_2 = distance_x * distance_x
                         for cell_y in range(
-                            particle_cell_y - cells_spanned + 1,
-                            particle_cell_y + cells_spanned,
+                            particle_cell_y - cells_spanned,
+                            particle_cell_y + cells_spanned + 1,
                         ):
                             distance_y = (
                                 np.float32(cell_y) + 0.5
@@ -225,6 +231,7 @@ def scatter_parallel(
     res: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Parallel implementation of scatter.
@@ -259,6 +266,11 @@ def scatter_parallel(
     box_y : np.float64
         Box size in y, in the same rescaled length units as x and y. Used
         for periodic wrapping.
+
+    renormalise : bool
+        Accepted for compatibility with the other backends. Has no effect,
+        because this backend already normalises each kernel in the same way as
+        ``fast`` with ``renormalise=True``. Default is ``False``.
 
     Returns
     -------
@@ -304,6 +316,7 @@ def scatter_parallel(
             res=res,
             box_x=box_x,
             box_y=box_y,
+            renormalise=renormalise,
         )
 
     return output

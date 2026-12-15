@@ -18,6 +18,13 @@ from swiftsimio.visualisation.projection_backends import (
     backends as projection_backends,
     backends_parallel as projection_backends_parallel,
 )
+from swiftsimio.visualisation.projection_backends.kernels import (
+    kernel_gamma as kernel_gamma_2d,
+)
+from swiftsimio.visualisation.slice_backends.sph import (
+    kernel_gamma as kernel_gamma_3d,
+)
+from swiftsimio.visualisation.nested_grids import assign_levels
 
 from swiftsimio.visualisation.power_spectrum import (
     deposit,
@@ -1340,6 +1347,440 @@ class TestNestedVolumeRender:
         np.testing.assert_allclose(image, backend_set["scatter"](**kwargs))
 
 
+class TestRenormalise:
+    """Tests for kernel renormalisation across 2D and 3D visualisation backends."""
+
+    TABLES = {
+        (2, False): projection_backends,
+        (2, True): projection_backends_parallel,
+        (3, False): volume_render_backends,
+        (3, True): volume_render_backends_parallel,
+    }
+    GAMMAS = {2: float(kernel_gamma_2d), 3: float(kernel_gamma_3d)}
+    AXES = {2: ("x", "y"), 3: ("x", "y", "z")}
+
+    MASS_CASES = [
+        (2, "fast", 16, [0.1, 0.9, 1.8, 3.2], {}, 1e-5),
+        (2, "histogram", 16, [0.1, 1.5], {}, 1e-5),
+        (2, "renormalised", 16, [0.1, 0.9, 1.8, 3.2], {}, 1e-5),
+        (2, "reference", 16, [2.2, 3.2], {}, 1e-12),
+        (2, "subsampled", 8, [0.1, 0.25, 0.8, 1.6], {}, 1e-12),
+        (2, "subsampled_extreme", 8, [0.1, 0.25, 0.8, 1.6], {}, 1e-12),
+        (
+            2,
+            "nested",
+            32,
+            [0.1, 0.9, 1.5, 2.5, 5.0, 9.5],
+            {"ntarget": 2, "nlevels": 3},
+            1e-5,
+        ),
+        (3, "scatter", 16, [0.1, 0.6, 1.2, 2.5], {}, 1e-5),
+        (
+            3,
+            "nested",
+            32,
+            [0.1, 0.6, 1.2, 2.5, 5.0, 9.5],
+            {"ntarget": 2, "nlevels": 3},
+            1e-5,
+        ),
+    ]
+
+    UNNORM_CASES = [
+        (2, "fast", 16, 1.2, 1e-3),
+        (2, "reference", 16, 2.5, 1e-3),
+        (2, "subsampled", 8, 0.4, 1e-7),
+        (2, "subsampled_extreme", 8, 0.4, 1e-7),
+        (2, "nested", 16, 1.2, 1e-3),
+        (3, "scatter", 16, 1.2, 1e-3),
+        (3, "nested", 16, 1.2, 1e-3),
+    ]
+
+    EDGE_CASES = [
+        (2, "fast", 16, 25, 0.05, 3.0, {}, {}, 1e-5),
+        (2, "histogram", 16, 25, 0.05, 3.0, {}, {}, 1e-5),
+        (2, "renormalised", 16, 25, 0.05, 3.0, {}, {}, 1e-5),
+        (2, "reference", 16, 25, 2.5, 3.0, {}, {}, 1e-5),
+        (2, "subsampled", 8, 6, 0.05, 1.6, {}, {}, 1e-5),
+        (2, "subsampled_extreme", 8, 3, 0.05, 1.6, {}, {}, 1e-5),
+        (
+            2,
+            "nested",
+            16,
+            25,
+            0.05,
+            3.0,
+            {"nlevels": 0},
+            {"ntarget": 2, "nlevels": 2},
+            1e-5,
+        ),
+        (3, "scatter", 16, 25, 0.05, 3.0, {}, {}, 1e-5),
+        (
+            3,
+            "nested",
+            16,
+            25,
+            0.05,
+            3.0,
+            {"nlevels": 0},
+            {"ntarget": 2, "nlevels": 2},
+            1e-5,
+        ),
+    ]
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize(
+        "ndim, backend, res, support_radii, extra, rtol", MASS_CASES
+    )
+    def test_mass_conservation(
+        self, ndim, backend, res, support_radii, extra, rtol, parallel
+    ):
+        """Check that renormalisation conserves each particle's mass."""
+        scatter = self.TABLES[ndim, parallel][backend]
+        gamma = self.GAMMAS[ndim]
+        axes = self.AXES[ndim]
+        rng = np.random.default_rng(2026)
+        mid = res // 2
+        positions = [
+            tuple([(mid + 0.5) / res] * ndim),
+            tuple([mid / res] + [(mid + 0.5) / res] * (ndim - 1)),
+            tuple([mid / res] * ndim),
+            tuple(rng.uniform(0.45, 0.55, ndim)),
+        ]
+        for pos in positions:
+            coords = {ax: np.array([p]) for ax, p in zip(axes, pos)}
+            for support_cells in support_radii:
+                grid = scatter(
+                    **coords,
+                    m=np.array([2.0], dtype=np.float32),
+                    h=np.array([support_cells / res / gamma], dtype=np.float32),
+                    res=res,
+                    renormalise=True,
+                    **extra,
+                )
+                assert np.isclose(
+                    grid.sum(dtype=np.float64) / res**ndim, 2.0, rtol=rtol
+                )
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("ndim, backend, res, support_cells, rtol", UNNORM_CASES)
+    def test_unnormalised_does_not_conserve_mass(
+        self, ndim, backend, res, support_cells, rtol, parallel
+    ):
+        """Check that mass is not conserved to the same accuracy without the flag."""
+        scatter = self.TABLES[ndim, parallel][backend]
+        gamma = self.GAMMAS[ndim]
+        coords = {ax: np.array([(res // 2 + 0.13) / res]) for ax in self.AXES[ndim]}
+        grid = scatter(
+            **coords,
+            m=np.array([2.0], dtype=np.float32),
+            h=np.array([support_cells / res / gamma], dtype=np.float32),
+            res=res,
+        )
+        assert not np.isclose(grid.sum(dtype=np.float64) / res**ndim, 2.0, rtol=rtol)
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize(
+        "support_cells, ntarget, expected_level",
+        [(0.55, 2, 0), (1.1, 1, 1)],
+    )
+    def test_nested_2d_zero_kernel_sum(
+        self, support_cells, ntarget, expected_level, parallel
+    ):
+        """Check 2D nested kernels that miss every cell centre deposit when renormalised."""
+        res = 16
+        scatter = self.TABLES[2, parallel]["nested"]
+        hsml = np.array([support_cells / res / self.GAMMAS[2]], dtype=np.float32)
+        masses = np.array([2.0], dtype=np.float32)
+        levels, _ = assign_levels(hsml, masses, res, ntarget, 3, self.GAMMAS[2])
+        assert levels[0] == expected_level
+
+        kwargs = dict(
+            x=np.array([4.0 / res]),
+            y=np.array([4.0 / res]),
+            m=masses,
+            h=hsml,
+            res=res,
+            ntarget=ntarget,
+            nlevels=3,
+        )
+        assert not scatter(**kwargs).any()
+        renorm = scatter(**kwargs, renormalise=True)
+        assert np.isclose(renorm.sum(dtype=np.float64) / res**2, 2.0, rtol=1e-5)
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_nested_3d_zero_kernel_sum(self, parallel):
+        """Check that a 3D kernel that only just reaches a cell centre keeps its mass."""
+        res = 8
+        # kernel radius equal to half the diagonal of a cell, particle on a cell corner
+        h = np.array([np.sqrt(3.0) / 2.0 / res / kernel_gamma_3d], dtype=np.float32)
+        scatter = self.TABLES[3, parallel]["nested"]
+        grid = scatter(
+            x=np.array([0.5]),
+            y=np.array([0.5]),
+            z=np.array([0.5]),
+            m=np.ones(1, dtype=np.float32),
+            h=h,
+            res=res,
+            nlevels=0,
+            renormalise=True,
+        )
+        assert np.isfinite(grid).all()
+        assert np.isclose(grid.sum(dtype=np.float64) / res**3, 1.0, rtol=1e-5)
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_nested_2d_tiny_kernel_sum(self, parallel):
+        """Check 2D nested kernels that only just reach a cell centre conserve mass."""
+        res = 16
+        scatter = self.TABLES[2, parallel]["nested"]
+        rng = np.random.default_rng(42)
+        for excess in np.geomspace(1e-7, 1e-1, 100):
+            # near a corner of the cell, so that the kernel is not unresolved
+            offset = rng.uniform(0.0, 0.1, 2)
+            distance = np.hypot(*(0.5 - offset))
+            grid = scatter(
+                x=np.array([(8.0 + offset[0]) / res]),
+                y=np.array([(8.0 + offset[1]) / res]),
+                m=np.array([2.0], dtype=np.float32),
+                h=np.array(
+                    [distance * (1.0 + excess) / res / self.GAMMAS[2]],
+                    dtype=np.float32,
+                ),
+                res=res,
+                renormalise=True,
+            )
+            assert np.isclose(grid.sum(dtype=np.float64) / res**2, 2.0, rtol=1e-4)
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_nested_3d_uses_multiple_levels(self, parallel):
+        """Check 3D nested renormalisation across resolved kernels on levels 0 to 3."""
+        res = 32
+        ntarget = 2
+        nlevels = 3
+        scatter = self.TABLES[3, parallel]["nested"]
+        support_radii = np.array([1.2, 2.5, 5.0, 9.5], dtype=np.float32)
+        hsml = (support_radii / res / self.GAMMAS[3]).astype(np.float32)
+        masses = np.full(support_radii.size, 2.0, dtype=np.float32)
+
+        levels, _ = assign_levels(hsml, masses, res, ntarget, nlevels, self.GAMMAS[3])
+        assert np.array_equal(levels, [0, 1, 2, 3])
+        assert np.all(support_radii / (2.0**levels) > np.sqrt(3.0) / 2.0)
+
+        kwargs = dict(
+            x=np.full(support_radii.size, 16.13 / res),
+            y=np.full(support_radii.size, 16.27 / res),
+            z=np.full(support_radii.size, 16.41 / res),
+            m=masses,
+            h=hsml,
+            res=res,
+            ntarget=ntarget,
+            nlevels=nlevels,
+        )
+        default_grid = scatter(**kwargs)
+        renorm_grid = scatter(**kwargs, renormalise=True)
+        total_mass = masses.sum(dtype=np.float64)
+        assert not np.isclose(
+            default_grid.sum(dtype=np.float64) / res**3, total_mass, rtol=1e-3
+        )
+        assert np.isclose(
+            renorm_grid.sum(dtype=np.float64) / res**3, total_mass, rtol=1e-5
+        )
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_reference_skips_under_resolved(self, parallel):
+        """Check that the reference backend still skips under-resolved particles."""
+        res = 16
+        scatter = self.TABLES[2, parallel]["reference"]
+        grid = scatter(
+            x=np.array([0.5]),
+            y=np.array([0.5]),
+            m=np.array([2.0], dtype=np.float32),
+            h=np.array([0.5 / res / self.GAMMAS[2]], dtype=np.float32),
+            res=res,
+            renormalise=True,
+        )
+        assert not grid.any()
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize(
+        "ndim, backend, res, n_part, min_support, max_support, edge_extra, per_extra, rtol",
+        EDGE_CASES,
+    )
+    def test_edge_and_periodic(
+        self,
+        ndim,
+        backend,
+        res,
+        n_part,
+        min_support,
+        max_support,
+        edge_extra,
+        per_extra,
+        rtol,
+        parallel,
+    ):
+        """Check grid edges match a larger grid and periodic wrapping conserves mass."""
+        scatter = self.TABLES[ndim, parallel][backend]
+        gamma = self.GAMMAS[ndim]
+        axes = self.AXES[ndim]
+        rng = np.random.default_rng(77)
+
+        pts = rng.uniform(-0.1, 1.1, (ndim, n_part))
+        masses = rng.uniform(0.5, 1.5, n_part).astype(np.float32)
+        hsml = (rng.uniform(min_support, max_support, n_part) / res / gamma).astype(
+            np.float32
+        )
+
+        # Non-periodic: cells match the corresponding slice of a 2x larger grid
+        small_grid = scatter(
+            **{ax: pts[i] for i, ax in enumerate(axes)},
+            m=masses,
+            h=hsml,
+            res=res,
+            renormalise=True,
+            **edge_extra,
+        )
+        large_grid = scatter(
+            **{ax: (pts[i] + 0.5) / 2.0 for i, ax in enumerate(axes)},
+            m=(masses / (2**ndim)).astype(np.float32),
+            h=(hsml / 2.0).astype(np.float32),
+            res=res * 2,
+            renormalise=True,
+            **edge_extra,
+        )
+        crop = (slice(res // 2, res // 2 + res),) * ndim
+        assert np.allclose(small_grid, large_grid[crop], rtol=1e-4, atol=1e-4)
+
+        # Periodic: all particle mass in [0, 1) is conserved across wrapped copies
+        periodic_pts = rng.uniform(0.0, 1.0, (ndim, n_part))
+        periodic_grid = scatter(
+            **{ax: periodic_pts[i] for i, ax in enumerate(axes)},
+            m=masses,
+            h=hsml,
+            res=res,
+            **{f"box_{ax}": 1.0 for ax in axes},
+            renormalise=True,
+            **per_extra,
+        )
+        assert np.isclose(
+            periodic_grid.sum(dtype=np.float64) / res**ndim,
+            masses.sum(dtype=np.float64),
+            rtol=rtol,
+        )
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_fast_matches_renormalised(self, parallel):
+        """Check that 2D fast with renormalise=True matches renormalised."""
+        res = 16
+        table = self.TABLES[2, parallel]
+        rng = np.random.default_rng(99)
+        n_part = 40
+        kwargs = dict(
+            x=rng.uniform(0.0, 1.0, n_part),
+            y=rng.uniform(0.0, 1.0, n_part),
+            m=rng.uniform(0.5, 1.5, n_part).astype(np.float32),
+            h=(10.0 ** rng.uniform(-2.5, -0.7, n_part)).astype(np.float32),
+            res=res,
+            box_x=1.0,
+            box_y=1.0,
+        )
+        assert np.allclose(
+            table["fast"](**kwargs, renormalise=True),
+            table["renormalised"](**kwargs),
+            rtol=1e-5,
+        )
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize(
+        "ndim, backend, res, n_part, min_support, max_support, _e, _p, _r",
+        EDGE_CASES,
+    )
+    def test_renormalise_false_matches_default(
+        self, ndim, backend, res, n_part, min_support, max_support, _e, _p, _r, parallel
+    ):
+        """Check that renormalise=False gives the exact same result as omitting it."""
+        scatter = self.TABLES[ndim, parallel][backend]
+        gamma = self.GAMMAS[ndim]
+        rng = np.random.default_rng(314)
+        pts = rng.uniform(0.0, 1.0, (ndim, n_part))
+        kwargs = dict(
+            **{ax: pts[i] for i, ax in enumerate(self.AXES[ndim])},
+            m=rng.uniform(0.5, 1.5, n_part).astype(np.float32),
+            h=(rng.uniform(min_support, max_support, n_part) / res / gamma).astype(
+                np.float32
+            ),
+            res=res,
+        )
+        assert np.array_equal(scatter(**kwargs, renormalise=False), scatter(**kwargs))
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_gpu_raises_not_implemented(self, parallel):
+        """Check that the GPU backend raises NotImplementedError when renormalising."""
+        scatter = self.TABLES[2, parallel]["gpu"]
+        with pytest.raises(NotImplementedError, match="renormalisation"):
+            scatter(
+                x=np.array([0.5]),
+                y=np.array([0.5]),
+                m=np.ones(1, dtype=np.float32),
+                h=np.array([0.1], dtype=np.float32),
+                res=16,
+                renormalise=True,
+            )
+
+    @pytest.mark.parametrize(
+        "func, is_gas, ndim, backend",
+        [
+            (project_gas, True, 2, "fast"),
+            (project_pixel_grid, False, 2, "nested"),
+            (render_gas, True, 3, "scatter"),
+            (render_voxel_grid, False, 3, "nested"),
+        ],
+    )
+    def test_public_functions(
+        self, func, is_gas, ndim, backend, cosmological_volume_only_single_local
+    ):
+        """Check renormalise on all four public functions."""
+        sd = load(cosmological_volume_only_single_local)
+        res = 16
+        lbox = sd.metadata.boxsize[0]
+        particle_mask = np.zeros(sd.metadata.n_gas, dtype=bool)
+        particle_mask[::64] = True
+        target = sd if is_gas else sd.gas
+        cell_measure = (lbox / res) ** ndim
+
+        default_grid = func(target, resolution=res, backend=backend, mask=particle_mask)
+        false_grid = func(
+            target,
+            resolution=res,
+            backend=backend,
+            mask=particle_mask,
+            renormalise=False,
+        )
+        renorm_grid = func(
+            target,
+            resolution=res,
+            backend=backend,
+            mask=particle_mask,
+            renormalise=True,
+        )
+
+        assert np.array_equal(
+            default_grid.to_value(default_grid.units),
+            false_grid.to_value(false_grid.units),
+        )
+        assert not np.allclose(
+            default_grid.to_value(default_grid.units),
+            renorm_grid.to_value(renorm_grid.units),
+        )
+        assert renorm_grid.units == default_grid.units
+        assert renorm_grid.comoving == default_grid.comoving
+        assert renorm_grid.cosmo_factor == default_grid.cosmo_factor
+        assert np.isclose(
+            renorm_grid.sum() * cell_measure,
+            sd.gas.masses[particle_mask].sum(),
+            rtol=1e-5,
+        )
+
+
 def test_selection_render(cosmological_volume_only_single_local):
     """
     Check that we can run rendering on a sub-region of the volume.
@@ -1716,6 +2157,27 @@ class TestPowerSpectrum:
 
 class TestProjectionBackends:
     """Unit tests for projection backends by inserting single or very few particles."""
+
+    @pytest.mark.parametrize("parallel", [False, True])
+    @pytest.mark.parametrize("offset", [(0.5, 0.5), (0.0, 0.5), (0.0, 0.0), (0.1, 0.9)])
+    def test_renormalised_mass_conservation(self, offset, parallel):
+        """Check that the renormalised backend conserves the mass of each particle."""
+        from swiftsimio.visualisation.projection_backends.kernels import kernel_gamma
+
+        res = 16
+        scatter = (projection_backends_parallel if parallel else projection_backends)[
+            "renormalised"
+        ]
+        # kernels that reach the outermost pixels that they are deposited into
+        for support_cells in np.linspace(1.0, 5.0, 41):
+            image = scatter(
+                x=np.array([(8.0 + offset[0]) / res]),
+                y=np.array([(8.0 + offset[1]) / res]),
+                m=np.array([2.0], dtype=np.float32),
+                h=np.array([support_cells / res / kernel_gamma], dtype=np.float32),
+                res=res,
+            )
+            assert np.isclose(image.sum(dtype=np.float64) / res**2, 2.0, rtol=1e-5)
 
     @pytest.mark.parametrize(
         "backend",

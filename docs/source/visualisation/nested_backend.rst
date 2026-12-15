@@ -152,10 +152,10 @@ larger relative differences in faint cells near the edge of a kernel's
 support, which carry very little of the total. Setting ``ntarget`` large
 enough that every particle stays on level 0 reproduces the standard backend.
 
-Neither the nested nor the standard backends renormalise their kernels, so
-integrated quantities are conserved to about the same (percent-level)
-accuracy in both; for projections, use ``renormalised`` or ``subsampled`` if
-exact conservation matters more than speed.
+By default, neither the nested nor the standard backends renormalise their
+kernels, so integrated quantities are conserved to about the same
+(percent-level) accuracy in both; pass ``renormalise=True`` to conserve mass
+on each particle's assigned level.
 
 Rendering the same particles with different region bounds or resolutions
 changes their normalised positions in the last few bits of float64, and a

@@ -20,6 +20,7 @@ def scatter(
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
     box_z: np.float64 = 0.0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Create a weighted voxel grid.
@@ -60,6 +61,11 @@ def scatter(
     box_z : np.float64
         Box size in z, in the same rescaled length units as x, y and z.
         Used for periodic wrapping.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        voxels (including those outside of the grid) times the voxel volume is
+        one. Default is ``False``.
 
     Returns
     -------
@@ -168,6 +174,44 @@ def scatter(
                                 particle_cell_x, particle_cell_y, particle_cell_z
                             ] += mass * inverse_cell_volume
                     else:
+                        weight = mass
+                        if renormalise:
+                            # Use all of the cells, including those outside the grid
+                            kernel_sum = np.float32(0.0)
+                            for cell_x in range(
+                                particle_cell_x - cells_spanned,
+                                particle_cell_x + cells_spanned + 1,
+                            ):
+                                distance_x = (
+                                    np.float32(cell_x) + 0.5
+                                ) * pixel_width - np.float32(x_pos)
+                                distance_x_2 = distance_x * distance_x
+                                for cell_y in range(
+                                    particle_cell_y - cells_spanned,
+                                    particle_cell_y + cells_spanned + 1,
+                                ):
+                                    distance_y = (
+                                        np.float32(cell_y) + 0.5
+                                    ) * pixel_width - np.float32(y_pos)
+                                    distance_y_2 = distance_y * distance_y
+                                    for cell_z in range(
+                                        particle_cell_z - cells_spanned,
+                                        particle_cell_z + cells_spanned + 1,
+                                    ):
+                                        distance_z = (
+                                            np.float32(cell_z) + 0.5
+                                        ) * pixel_width - np.float32(z_pos)
+                                        distance_z_2 = distance_z * distance_z
+
+                                        r = np.sqrt(
+                                            distance_x_2 + distance_y_2 + distance_z_2
+                                        )
+
+                                        kernel_sum += kernel(r, kernel_width)
+
+                            # We want sum(W_ij) = 1.0
+                            weight = mass * (inverse_cell_volume / kernel_sum)
+
                         # Now we loop over the square of cells that the kernel lives in
                         for cell_x in range(
                             # Ensure that the lowest x value is 0, otherwise we segfault
@@ -215,7 +259,9 @@ def scatter(
 
                                     kernel_eval = kernel(r, kernel_width)
 
-                                    image[cell_x, cell_y, cell_z] += mass * kernel_eval
+                                    image[cell_x, cell_y, cell_z] += (
+                                        weight * kernel_eval
+                                    )
 
     return image
 
@@ -231,6 +277,7 @@ def scatter_parallel(
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
     box_z: np.float64 = 0.0,
+    renormalise: bool = False,
 ) -> np.ndarray:
     """
     Parallel implementation of scatter.
@@ -271,6 +318,11 @@ def scatter_parallel(
     box_z : np.float64
         Box size in z, in the same rescaled length units as x, y and z.
         Used for periodic wrapping.
+
+    renormalise : bool
+        If ``True``, scale the kernel of each particle so that its sum over the
+        voxels (including those outside of the grid) times the voxel volume is
+        one. Default is ``False``.
 
     Returns
     -------
@@ -325,6 +377,7 @@ def scatter_parallel(
             box_x=box_x,
             box_y=box_y,
             box_z=box_z,
+            renormalise=renormalise,
         )
 
     return output
