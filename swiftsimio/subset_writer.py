@@ -136,9 +136,10 @@ def _find_datasets(
 
 def _find_links(
     input_file: h5py.File,
-    link_names: list = [],
-    link_paths: list = [],
+    link_names: list | None = None,
+    link_paths: list | None = None,
     path: str | None = None,
+    recurse: bool = False,
 ) -> tuple[list[str], list[str]]:
     """
     Recursively find all of the links in the snapshot and write them to a list.
@@ -148,14 +149,17 @@ def _find_links(
     input_file : h5py.File
         HDF5 file handle for snapshot.
 
-    link_names : list
+    link_names : list, optional
         Names of links found in the snapshot.
 
-    link_paths : list
+    link_paths : list, optional
         Paths where links found in the snapshot point to.
 
     path : str, optional
         The path to the current location in the snapshot.
+
+    recurse : bool, optional
+        Internal flag indicating a recursive call.
 
     Returns
     -------
@@ -165,14 +169,16 @@ def _find_links(
     list of str
         List of the paths in ``input_file``.
     """
+    if not recurse:
+        link_names = []
+        link_paths = []
+
     if path is not None:
         keys = input_file[path].keys()
     else:
         keys = input_file.keys()
         path = ""
 
-    link_names = []
-    link_paths = []
     for key in keys:
         subpath = f"{path}/{key}"
         dataset = input_file.get(subpath, getlink=True)
@@ -181,7 +187,7 @@ def _find_links(
             link_paths.append(dataset.path)
         elif getattr(input_file[subpath], "keys", lambda: None)() is not None:
             # has `keys` so it's not a Dataset
-            _find_links(input_file, link_names, link_paths, subpath)
+            _find_links(input_file, link_names, link_paths, subpath, recurse=True)
 
     return link_names, link_paths
 
@@ -272,11 +278,13 @@ def _write_metadata(
     """
     _update_metadata_counts(infile, outfile, mask)
 
-    skip_list = links_list.copy()
-    skip_list += ["Cells"]
-    skip_list += set(group.split("/")[0] for group in mask.metadata.present_groups)
+    skip_set = (
+        {link.lstrip("/") for link in links_list}
+        | {"Cells"}
+        | {group.split("/")[0] for group in mask.metadata.present_groups}
+    )
     for field in infile.keys():
-        if not any([substr for substr in skip_list if substr in field]):
+        if field not in skip_set:
             # HDF5<14 can segfault for these groups when infile.copy() is called
             # due to the arrays of strings stored in the attributes
             output_type = infile[field].attrs.get("OutputType", "FullVolume")
@@ -311,6 +319,11 @@ def _write_metadata(
                         "SOAPSubset",
                     ]:
                         v = [_get_dataset_size(mask, "_shared")]
+                    elif k == "NumGroup_ThisFile" and output_type in [
+                        "FOF",
+                        "FOFSubset",
+                    ]:
+                        v = [_get_dataset_size(mask, "_shared")]
                     header.attrs[k] = v
             else:
                 infile.copy(field, outfile)
@@ -343,26 +356,28 @@ def _write_datasubset(
     links_list : list
         Names of links found in the snapshot.
     """
-    skip_list = links_list.copy()
-    skip_list.extend(["Cells", "SubgridScheme", "PartTypeNames"])
+    skip_links = {link.lstrip("/") for link in links_list}
+    skip_segments = {"Cells", "SubgridScheme", "PartTypeNames"}
     if mask is not None:
         for name in dataset_names:
-            if any([substr for substr in skip_list if substr in name]):
+            stripped = name.lstrip("/")
+            if (
+                stripped in skip_links
+                or any(seg in skip_segments for seg in stripped.split("/"))
+                or any(stripped.startswith(f"{link}/") for link in skip_links)
+            ):
                 continue
 
-            # get output dtype and size
-            first_value = infile[name][0]
-            output_type = first_value.dtype
-            output_size = first_value.size
+            # get output dtype and shape (preserving all trailing dimensions)
+            dset = infile[name]
+            output_type = dset.dtype
             mask_size = _get_dataset_size(mask, name)
-            output_shape = (
-                (mask_size, output_size) if output_size != 1 else (mask_size,)
-            )
+            output_shape = (mask_size, *dset.shape[1:])
 
             if (dataset_mask := _get_dataset_mask(mask, name)) is None:
                 raise RuntimeError(f"Could not find mask for dataset `{name}`.")
             subset = read_ranges_from_file(
-                infile[name],
+                dset,
                 dataset_mask,
                 output_shape=output_shape,
                 output_type=output_type,

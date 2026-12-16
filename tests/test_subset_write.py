@@ -280,3 +280,57 @@ def test_soap_subset_header(soap_only_local, tmp_path_factory):
 
     # clean up
     os.remove(outfile)
+
+
+def test_find_links_recursive_and_3d_dataset_subset(tmp_path):
+    """_find_links finds nested soft links and 3D datasets survive masked read/subset."""
+    from swiftsimio.subset_writer import _find_links
+    from .helper import create_minimal_writer
+
+    snap = tmp_path / "snap_3d_links.hdf5"
+    w = create_minimal_writer(a=1.0, n_p=8)
+    w.write(snap)
+
+    # Add a 3D dataset and minimal cell metadata for masking
+    with h5py.File(snap, "r+") as f:
+        c = f.create_group("Cells")
+        cm = c.create_group("Meta-data")
+        cm.attrs["dimension"] = np.array([2, 1, 1])
+        cm.attrs["nr_cells"] = np.array([2])
+        cm.attrs["size"] = np.array([50.0, 100.0, 100.0])
+        c.create_dataset(
+            "Centres", data=np.array([[25.0, 50.0, 50.0], [75.0, 50.0, 50.0]])
+        )
+        cnt = c.create_group("Counts")
+        cnt.create_dataset("PartType0", data=np.array([4, 4], dtype=np.int64))
+        off = c.create_group("OffsetsInFile")
+        off.create_dataset("PartType0", data=np.array([0, 4], dtype=np.int64))
+
+        tensor_data = np.arange(8 * 3 * 3, dtype=np.float64).reshape((8, 3, 3))
+        t_dset = f["PartType0"].create_dataset(
+            "VelocityTensors", data=tensor_data, chunks=(4, 3, 3)
+        )
+        for k, v in f["PartType0/Coordinates"].attrs.items():
+            t_dset.attrs[k] = v
+
+        links, paths = _find_links(f)
+        assert "PartType0/SmoothingLength" in links
+        assert "PartType0/InternalEnergies" in links
+        assert len(links) == len(paths)
+
+    m = mask(snap, safe_padding=False)
+    m.constrain_spatial(
+        [[0 * m.metadata.boxsize[0], 0.4 * m.metadata.boxsize[0]], None, None]
+    )
+    data = load(snap, mask=m)
+    assert data.gas.velocity_tensors.shape == (4, 3, 3)
+    assert np.array_equal(data.gas.velocity_tensors.to_value(), tensor_data[:4])
+    assert "[Column None" not in (data.gas.masses.name or "")
+
+    sub_path = tmp_path / "snap_3d_links_subset.hdf5"
+    write_subset(sub_path, m)
+    with h5py.File(sub_path, "r") as f:
+        assert f["PartType0/VelocityTensors"].shape == (4, 3, 3)
+        assert isinstance(
+            f.get("PartType0/SmoothingLength", getlink=True), h5py.SoftLink
+        )

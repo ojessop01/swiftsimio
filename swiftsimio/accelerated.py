@@ -88,7 +88,9 @@ def ranges_from_array(array: np.array) -> np.ndarray:
     stop = array[0]
 
     for value in array[1:]:
-        if value != stop + 1:
+        if value == stop:
+            continue
+        elif value != stop + 1:
             output.append([start, stop + 1])
 
             start = value
@@ -189,12 +191,14 @@ def index_dataset(handle: Dataset, mask_array: np.array) -> np.array:
     np.ndarray
         Subset of the data specified by the mask.
     """
-    output_type = handle[0].dtype
-    output_size = mask_array.size
+    output_type = handle.dtype
+    output_shape = (
+        (mask_array.size, *handle.shape[1:]) if handle.ndim > 1 else mask_array.size
+    )
 
     ranges = ranges_from_array(mask_array)
 
-    return read_ranges_from_file(handle, ranges, output_size, output_type)
+    return read_ranges_from_file(handle, ranges, output_shape, output_type)
 
 
 @jit(nopython=True, fastmath=True)
@@ -386,7 +390,7 @@ def read_ranges_from_file_chunked(
     chunk_range_size = np.diff(chunk_ranges).sum()
 
     try:
-        output_shape = (chunk_range_size, output_shape[1])
+        output_shape = (chunk_range_size, *output_shape[1:])
     except (TypeError, IndexError):
         # Output shape is just a number, we have a 1D array.
         output_shape = chunk_range_size
@@ -557,24 +561,24 @@ def list_of_strings_to_arrays(lines: list[str]) -> np.array:
     -----
     Currently not suitable for :mod:`numba` acceleration due to mixed datatype usage.
     """
-    # Calculate types and set up arrays.
+    if not lines:
+        return []
 
-    arrays = []
-    dtypes = []
     number_of_lines = len(lines)
+    rows = [line.split() for line in lines]
+    n_cols = len(rows[0])
 
-    for item in lines[0].split():
-        if "." in item or "e" in item:
-            dtype = np.float64
+    dtypes = []
+    for col in range(n_cols):
+        if any("." in row[col] or "e" in row[col] or "E" in row[col] for row in rows):
+            dtypes.append(np.float64)
         else:
-            dtype = np.int64
+            dtypes.append(np.int64)
 
-        dtypes.append(dtype)
+    arrays = [np.zeros(number_of_lines, dtype=dtype) for dtype in dtypes]
 
-        arrays.append(np.zeros(number_of_lines, dtype=dtype))
-
-    for index, line in enumerate(lines):
-        for dtype, (array, value) in zip(dtypes, enumerate(line.split())):
-            arrays[array][index] = dtype(value)
+    for index, row in enumerate(rows):
+        for col, (dtype, value) in enumerate(zip(dtypes, row)):
+            arrays[col][index] = dtype(value)
 
     return arrays
