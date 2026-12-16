@@ -543,3 +543,31 @@ def test_all_particle_types_required_fields_defined():
     """Check that all available particle types have a required_fields listing."""
     for particle_name in particle_name_underscores.values():
         assert hasattr(required_fields, particle_name)
+
+
+def test_a_scale_exponent_written_correctly(tmp_path):
+    """Check that a**0 fields are written with a-scale exponent 0.0, not 1.0."""
+    testfile = tmp_path / "a_scale_exponent.hdf5"
+    w = create_minimal_writer(a=0.5, n_p=8)
+    w.gas.velocities = cosmo_array(
+        np.ones((8, 3), dtype=float),
+        u.km / u.s,
+        comoving=True,
+        scale_factor=w.scale_factor,
+        scale_exponent=0,
+    )
+    w.write(testfile)
+
+    with h5py.File(testfile, "r") as handle:
+        assert handle["PartType0/Coordinates"].attrs["a-scale exponent"][0] == 1.0
+        assert handle["PartType0/SmoothingLengths"].attrs["a-scale exponent"][0] == 1.0
+        assert handle["PartType0/Masses"].attrs["a-scale exponent"][0] == 0.0
+        assert handle["PartType0/Velocities"].attrs["a-scale exponent"][0] == 0.0
+        assert handle["PartType0/InternalEnergy"].attrs["a-scale exponent"][0] == -2.0
+        assert handle["PartType0/ParticleIDs"].attrs["a-scale exponent"][0] == 0.0
+
+    dat = load(testfile)
+    assert dat.gas.masses.cosmo_factor.a_factor == 1.0
+    assert dat.gas.velocities.cosmo_factor.a_factor == 1.0
+    assert dat.gas.coordinates.cosmo_factor.a_factor == 0.5
+    assert dat.gas.internal_energy.cosmo_factor.a_factor == 4.0
