@@ -2066,3 +2066,83 @@ class TestVisualisationMask:
             )
             assert np.allclose(masked_img, ref_img)
             assert np.any(masked_img > 0.0)
+
+
+@pytest.mark.parametrize("backend", ("subsampled", "subsampled_extreme"))
+def test_subsampled_mirror_symmetric_edges(backend):
+    """Particles straddling left/right (and bottom/top) pixel edges deposit symmetrically."""
+    res = 32
+    pixel_width = 1.0 / res
+    kwargs = dict(
+        m=np.array([1.0], dtype=np.float32),
+        h=np.array([0.1 * pixel_width], dtype=np.float32),
+        res=res,
+        box_x=np.float64(0),
+        box_y=np.float64(0),
+    )
+    centre = 0.5 + 0.5 * pixel_width
+    near_left = 10 * pixel_width + 0.01 * pixel_width
+    near_right = 11 * pixel_width - 0.01 * pixel_width
+    left = projection_backends[backend](
+        x=np.array([near_left]), y=np.array([centre]), **kwargs
+    )
+    right = projection_backends[backend](
+        x=np.array([near_right]), y=np.array([centre]), **kwargs
+    )
+    # the right-edge image mirrored about the pixel edge matches the left-edge image
+    assert np.allclose(
+        left[9:11].sum(axis=1), right[10:12].sum(axis=1)[::-1], atol=1e-6
+    )
+    assert (right[11] > 0).any()
+    down = projection_backends[backend](
+        x=np.array([centre]), y=np.array([near_left]), **kwargs
+    )
+    up = projection_backends[backend](
+        x=np.array([centre]), y=np.array([near_right]), **kwargs
+    )
+    assert np.allclose(
+        down[:, 9:11].sum(axis=0), up[:, 10:12].sum(axis=0)[::-1], atol=1e-6
+    )
+
+
+def test_projection_zero_depth_periodic(cosmological_volume_only_single_local):
+    """A periodic projection with zero depth does not select the whole box."""
+    data = load(cosmological_volume_only_single_local)
+    boxsize = data.metadata.boxsize
+    z0 = 0.5 * boxsize[2]
+    image = project_gas(
+        data,
+        resolution=16,
+        project="masses",
+        region=cosmo_array(
+            [0 * boxsize[0], boxsize[0], 0 * boxsize[1], boxsize[1], z0, z0]
+        ),
+        periodic=True,
+    )
+    assert np.sum(image.to_value(image.units)) == 0
+
+
+def test_histogram_hsml_does_not_need_masses(cosmological_volume_only_single_local):
+    """The histogram backend's placeholder smoothing lengths come from coordinates."""
+    from swiftsimio.visualisation.smoothing_length import backends_get_hsml
+
+    data = load(cosmological_volume_only_single_local)
+    hsml = backends_get_hsml["histogram"](data.dark_matter)
+    assert hsml.shape == (data.dark_matter.coordinates.shape[0],)
+    assert hsml.units == data.dark_matter.coordinates.units
+    assert (hsml == 0).all()
+
+
+def test_reference_backend_low_resolution_conserves_mass():
+    """Unresolved particles in the reference backend are deposited, not dropped."""
+    res = 8
+    image = projection_backends["reference"](
+        x=np.array([0.45, 0.55]),
+        y=np.array([0.45, 0.55]),
+        m=np.array([1.0, 1.0], dtype=np.float32),
+        h=np.array([0.01, 0.01], dtype=np.float32),
+        res=res,
+        box_x=np.float64(1),
+        box_y=np.float64(1),
+    )
+    assert np.isclose(image.sum() / res**2, 2.0)

@@ -5,7 +5,7 @@ from swiftsimio.accelerated import jit
 
 # Taken from Dehnen & Aly 2012
 kernel_gamma = np.float32(1.897367)
-kernel_constant = np.float32(7.0 / 3.14159)
+kernel_constant = np.float32(7.0 / np.pi)
 
 
 @jit("float32(float32, float32)", nopython=True, fastmath=True)
@@ -36,7 +36,7 @@ def kernel_single_precision(r: np.float32, H: np.float32) -> np.float32:
     ----------
     .. [1] Dehnen W., Aly H., 2012, MNRAS, 425, 1068
     """
-    kernel_constant = np.float32(2.22817109)
+    kernel_constant = np.float32(7.0 / np.pi)
 
     inverse_H = 1.0 / H
     ratio = r * inverse_H
@@ -82,7 +82,7 @@ def kernel_double_precision(r: np.float64, H: np.float64) -> np.float64:
     ----------
     .. [2] Dehnen W., Aly H., 2012, MNRAS, 425, 1068
     """
-    kernel_constant = np.float64(2.22817109)
+    kernel_constant = np.float64(7.0 / np.pi)
 
     inverse_H = 1.0 / H
     ratio = r * inverse_H

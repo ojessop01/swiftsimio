@@ -133,8 +133,18 @@ def scatter(
                     continue
 
                 if cells_spanned <= 2:
-                    print("Reference grid not created at a high enough resolution")
-                    break
+                    # The kernel is not resolved by this grid. Previously this used
+                    # `break`, which only left the periodic-copy loop and silently
+                    # dropped mass; deposit into the containing pixel instead.
+                    if (
+                        particle_cell_x >= 0
+                        and particle_cell_x <= maximal_array_index
+                        and particle_cell_y >= 0
+                        and particle_cell_y <= maximal_array_index
+                    ):
+                        image[particle_cell_x, particle_cell_y] += (
+                            mass * float_res * float_res
+                        )
                 else:
                     # Now we loop over the square of cells that the kernel lives in
                     for cell_x in range(

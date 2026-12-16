@@ -89,7 +89,7 @@ def slice_pixel_grid(
     Returns
     -------
     cosmo_array
-        Slice image with units of project / length^2, of size ``res`` x ``res``.
+        Slice image with units of project / length^3, of size ``res`` x ``res``.
         Comoving if ``project`` data are comoving, else physical.
 
     See Also
@@ -230,7 +230,7 @@ def slice_gas(
     Returns
     -------
     cosmo_array
-        Slice image with units of project / length^2, of size ``res`` x ``res``.
+        Slice image with units of project / length^3, of size ``res`` x ``res``.
         Comoving if ``project`` data are comoving, else physical.
 
     See Also
