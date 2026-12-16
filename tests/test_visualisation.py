@@ -14,6 +14,7 @@ from swiftsimio.visualisation.volume_render_backends import (
     backends as volume_render_backends,
     backends_parallel as volume_render_backends_parallel,
 )
+from swiftsimio.visualisation.volume_render_backends.scatter import _block_reach
 from swiftsimio.visualisation.projection_backends import (
     backends as projection_backends,
     backends_parallel as projection_backends_parallel,
@@ -896,6 +897,61 @@ class TestVolumeRender:
         )
 
         assert np.isclose(image, image_par).all()
+
+        return
+
+    @pytest.mark.parametrize("box_size", [0.0, 1.0])
+    @pytest.mark.parametrize("resolution", [61, 64])
+    @pytest.mark.parametrize("number_of_parts", [2000, 20000])
+    def test_volume_parallel_matches_serial_exactly(
+        self, box_size, resolution, number_of_parts
+    ):
+        """Check that the parallel scatter backend gives exactly the serial grid."""
+        rng = np.random.default_rng(seed=0)
+        # include particles outside [0, 1] whose kernels reach into the grid
+        coordinates = rng.uniform(-0.1, 1.1, (3, number_of_parts)).astype(np.float64)
+        # order the particles along x, as snapshots store them cell by cell, so
+        # that blocks of particles are skipped by most threads
+        coordinates = coordinates[:, np.argsort(coordinates[0])]
+        # a wide range of kernel sizes, including kernels small enough to drop
+        # to a single cell and kernels spanning many slabs
+        hsml = np.exp(rng.uniform(np.log(1e-4), np.log(0.2), number_of_parts))
+        hsml = hsml.astype(np.float32)
+        masses = rng.random(number_of_parts).astype(np.float32)
+
+        kwargs = dict(
+            x=coordinates[0],
+            y=coordinates[1],
+            z=coordinates[2],
+            m=masses,
+            h=hsml,
+            res=resolution,
+            box_x=box_size,
+            box_y=box_size,
+            box_z=box_size,
+        )
+        image = volume_render_backends["scatter"](**kwargs)
+        image_par = volume_render_backends_parallel["scatter"](**kwargs)
+
+        assert np.array_equal(image, image_par)
+
+        return
+
+    @pytest.mark.parametrize("box_size", [0.0, 1.0])
+    def test_volume_parallel_block_reach(self, box_size):
+        """Check that blocks of nearby particles only reach nearby voxels."""
+        resolution = 64
+        block_size = 16
+        # 64 blocks of particles, each block in a narrow band in x
+        x = np.repeat(np.linspace(0.05, 0.95, 64), block_size)
+        hsml = np.full(x.size, 0.01, dtype=np.float32)
+
+        first_cell, last_cell = _block_reach(x, hsml, resolution, block_size, box_size)
+
+        # A kernel of 0.01 spans at most two voxels either side of the particle,
+        # so no block reaches more than a few voxels, with or without periodic
+        # copies of the particles
+        assert np.all(last_cell - first_cell <= 4)
 
         return
 
