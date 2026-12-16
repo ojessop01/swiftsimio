@@ -379,21 +379,17 @@ class SWIFTMask(HandleProvider):
             self.maxpositions["shared"] = (
                 centers_values + (pad_cells + 0.5) * metadata_handle.attrs["size"]
             )
-        # Only want to compute this once (even if it is fast, we do not
-        # have a reliable stable sort in the case where cells do not
-        # contain at least one of each type of particle).
-        self.cell_sort = None
+        # Only want to compute this once; break ties across all particle types so
+        # empty cells in the first particle type do not leave other types unsorted.
+        if self.offsets:
+            self.cell_sort = np.lexsort(list(self.offsets.values())[::-1])
+        else:
+            self.cell_sort = None
 
         # Now perform sort:
         for key in self.offsets.keys():
             offsets = self.offsets[key]
             counts = self.counts[key]
-
-            # When using MPI, we cannot assume that these are sorted.
-            if self.cell_sort is None:
-                # Only compute once; not stable between particle
-                # types if some datasets do not have particles in a cell!
-                self.cell_sort = np.argsort(offsets, stable=True)
 
             self.offsets[key] = offsets[self.cell_sort]
             self.counts[key] = counts[self.cell_sort]
@@ -685,7 +681,8 @@ class SWIFTMask(HandleProvider):
                 counts = self.counts[count_name][self.cell_mask[count_name]]
                 offsets = self.offsets[count_name][self.cell_mask[count_name]]
 
-                this_mask = [[o, c + o] for c, o in zip(counts, offsets)]
+                order = np.argsort(offsets, kind="stable")
+                this_mask = [[o, c + o] for c, o in zip(counts[order], offsets[order])]
 
                 setattr(self, data_name, np.array(this_mask))
                 setattr(self, f"{data_name}_size", np.sum(counts))
@@ -979,9 +976,11 @@ class SWIFTMask(HandleProvider):
             if self.range_mask:
                 # figure out what cell each range starts in (cell_ranges[:, 0]) and ends
                 # in (cell_ranges[:, 1])
-                # counts and offsets are sorted by offsets when loaded: searchsorted valid
+                order = np.argsort(offsets, kind="stable")
+                sorted_offsets = offsets[order]
+                sorted_counts = counts[order]
                 cell_ranges = np.searchsorted(
-                    offsets[1:],
+                    sorted_offsets[1:],
                     getattr(self, f"_{part_type}"),
                     side="right",
                 )
@@ -990,9 +989,14 @@ class SWIFTMask(HandleProvider):
                     cell_ranges, getattr(self, f"_{part_type}")
                 ):
                     for cell in range(start_cell, end_cell + 1):
-                        masked_counts[part_type][cell] += min(
-                            mask_range[1], offsets[cell] + counts[cell]
-                        ) - max(mask_range[0], offsets[cell])
+                        masked_counts[part_type][order[cell]] += min(
+                            mask_range[1], sorted_offsets[cell] + sorted_counts[cell]
+                        ) - max(mask_range[0], sorted_offsets[cell])
+                sorted_masked_offsets = np.r_[
+                    0, np.cumsum(masked_counts[part_type][order])[:-1]
+                ]
+                masked_offsets[part_type] = np.empty(counts.shape, dtype=np.int64)
+                masked_offsets[part_type][order] = sorted_masked_offsets
             else:
                 masked_counts[part_type] = np.array(
                     [
@@ -1000,8 +1004,8 @@ class SWIFTMask(HandleProvider):
                         for cell_slice in np.vstack((offsets, offsets + counts)).T
                     ]
                 )
-            masked_offsets[part_type] = np.r_[
-                0, np.cumsum(masked_counts[part_type])[:-1]
-            ]
+                masked_offsets[part_type] = np.r_[
+                    0, np.cumsum(masked_counts[part_type])[:-1]
+                ]
 
         return masked_counts, masked_offsets

@@ -221,27 +221,35 @@ def get_chunk_ranges(
         Two dimensional array of bounds for the chunks that contain each range from
         ``ranges``.
     """
-    chunk_ranges = []
-    for bounds in ranges:
+    n_ranges = len(ranges)
+    if n_ranges == 0:
+        return np.empty((0, 2), dtype=np.int64)
+
+    order = np.argsort(ranges[:, 0])
+    chunk_ranges = np.empty((n_ranges, 2), dtype=np.int64)
+    count = 0
+    for idx in order:
+        bounds = ranges[idx]
+        if bounds[1] <= bounds[0]:
+            continue
         lower = (bounds[0] // chunk_size) * chunk_size
         upper = min(-((-bounds[1]) // chunk_size) * chunk_size, array_length)
 
-        # Before appending new chunk range we need to check
-        # that it doesn't already exist or overlap with an
-        # existing one. The only way overlap can happen is
-        # if the current lower index is less than or equal
-        # to the previous upper one. In that case simply
-        # update the previous upper to cover current chunk
-        if len(chunk_ranges) > 0:
-            if lower > chunk_ranges[-1][1]:
-                chunk_ranges.append([lower, upper])
-            elif lower <= chunk_ranges[-1][1]:
-                chunk_ranges[-1][1] = upper
-        # If chunk_ranges is empty, don't do any checks
+        # Merge overlapping or contiguous chunk ranges; keep the furthest upper bound
+        # in case a later range is fully contained within an earlier chunk range.
+        if count > 0:
+            if lower > chunk_ranges[count - 1, 1]:
+                chunk_ranges[count, 0] = lower
+                chunk_ranges[count, 1] = upper
+                count += 1
+            elif upper > chunk_ranges[count - 1, 1]:
+                chunk_ranges[count - 1, 1] = upper
         else:
-            chunk_ranges.append([lower, upper])
+            chunk_ranges[0, 0] = lower
+            chunk_ranges[0, 1] = upper
+            count = 1
 
-    return np.array(chunk_ranges)
+    return chunk_ranges[:count]
 
 
 @jit(nopython=True, fastmath=True)
@@ -310,33 +318,40 @@ def extract_ranges_from_chunks(
     # Find out which of the chunks in the chunks array each range in ranges belongs to
     n_ranges = len(ranges)
     n_chunks = len(chunks)
-    chunk_array_index = np.zeros(n_ranges, dtype=np.int32)
-    chunk_index = 0
-    ranges_index = 0
-    while ranges_index < n_ranges and chunk_index < n_chunks:
-        if (
-            chunks[chunk_index][0] <= ranges[ranges_index][0]
-            and chunks[chunk_index][1] >= ranges[ranges_index][1]
-        ):
-            chunk_array_index[ranges_index] = chunk_index
-            ranges_index += 1
-        else:
-            chunk_index += 1
+    if n_ranges == 0 or n_chunks == 0:
+        return array[:0]
+
+    chunk_offsets = np.empty(n_chunks, dtype=np.int64)
+    running_sum = 0
+    for c in range(n_chunks):
+        chunk_offsets[c] = running_sum
+        running_sum += chunks[c, 1] - chunks[c, 0]
 
     # Need to get the locations of the range boundaries with
     # respect to the indexing in the array of chunked data
     # (as opposed to the whole dataset)
-    adjusted_ranges = np.copy(ranges)
-    running_sum = 0
-    for i in range(n_ranges - 1):
-        this_chunk = chunks[chunk_array_index[i]]
-        offset = this_chunk[0] - running_sum
-        adjusted_ranges[i] = ranges[i] - offset
-        if chunk_array_index[i + 1] > chunk_array_index[i]:
-            running_sum += this_chunk[1] - this_chunk[0]
-    # Take care of the last element
-    offset = chunks[chunk_array_index[-1]][0] - running_sum
-    adjusted_ranges[-1] = ranges[-1] - offset
+    adjusted_ranges = np.empty((n_ranges, 2), dtype=np.int64)
+    chunk_index = 0
+    for i in range(n_ranges):
+        r0 = ranges[i, 0]
+        r1 = ranges[i, 1]
+        if r1 <= r0:
+            adjusted_ranges[i, 0] = 0
+            adjusted_ranges[i, 1] = 0
+            continue
+        if r0 < chunks[chunk_index, 0]:
+            chunk_index = 0
+        while chunk_index < n_chunks and chunks[chunk_index, 1] < r1:
+            chunk_index += 1
+        if (
+            chunk_index >= n_chunks
+            or chunks[chunk_index, 0] > r0
+            or chunks[chunk_index, 1] < r1
+        ):
+            raise ValueError("Range is not contained in any chunk.")
+        offset = chunks[chunk_index, 0] - chunk_offsets[chunk_index]
+        adjusted_ranges[i, 0] = r0 - offset
+        adjusted_ranges[i, 1] = r1 - offset
 
     return array[expand_ranges(adjusted_ranges)]
 
