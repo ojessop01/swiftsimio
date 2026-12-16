@@ -552,6 +552,7 @@ class SWIFTMask(HandleProvider):
         new_mask = np.logical_and.reduce([data > lower, data <= upper])
         current_mask[current_mask] = new_mask
         setattr(self, data_name, current_mask)
+        setattr(self, f"{data_name}_size", int(current_mask.sum()))
 
         return
 
@@ -687,22 +688,25 @@ class SWIFTMask(HandleProvider):
 
                 this_mask = [[o, c + o] for c, o in zip(counts, offsets)]
 
-                setattr(self, data_name, np.array(this_mask))
+                if len(this_mask) == 0:
+                    setattr(self, data_name, np.array([[0, 0]], dtype=np.dtype("int")))
+                else:
+                    setattr(self, data_name, np.array(this_mask, dtype=np.dtype("int")))
                 setattr(self, f"{data_name}_size", np.sum(counts))
 
             else:
-                counts = self.counts[count_name][
-                    np.logical_not(self.cell_mask[count_name])
-                ]
-                offsets = self.offsets[count_name][
-                    np.logical_not(self.cell_mask[count_name])
-                ]
-
-                # We must do the whole boolean mask business.
+                # Rebuild boolean mask from cell_mask so union=True re-enables
+                # newly added cells while disabled cells are set to False.
                 this_mask = getattr(self, data_name)
+                this_mask[:] = False
+
+                counts = self.counts[count_name][self.cell_mask[count_name]]
+                offsets = self.offsets[count_name][self.cell_mask[count_name]]
 
                 for count, offset in zip(counts, offsets):
-                    this_mask[offset : count + offset] = False
+                    this_mask[offset : count + offset] = True
+
+                setattr(self, f"{data_name}_size", int(this_mask.sum()))
 
         return
 
@@ -876,13 +880,12 @@ class SWIFTMask(HandleProvider):
         convert_masks_to_ranges
         """
         if self.range_mask:
-            empty_masks, sizes = self._generate_empty_masks(fill_value=False)
+            empty_masks, _ = self._generate_empty_masks(fill_value=False)
             for mask_key, mask_value in empty_masks.items():
                 for r in getattr(self, mask_key):
                     mask_value[slice(*r)] = True
                 setattr(self, mask_key, mask_value)
-            for size_key, size_value in sizes.items():
-                setattr(self, size_key, size_value)
+                setattr(self, f"{mask_key}_size", int(mask_value.sum()))
             self.range_mask = False
 
         return
@@ -926,25 +929,26 @@ class SWIFTMask(HandleProvider):
                 "Cannot constrain to specific rows in a non-homogeneous array; you "
                 f"currently are using a {self.metadata.output_type} file"
             )
-        if not np.all(np.asarray(indices)[:-1] <= np.asarray(indices)[1:]):
+        indices_arr = np.asarray(indices)
+        if not np.all(indices_arr[:-1] <= indices_arr[1:]):
             # indices list is not sorted
             warnings.warn(
                 "`constrain_indices` selects indices in order, sorting list of indices "
                 "before masking."
             )
-            sorted_indices = np.sort(indices)
+            sorted_indices = np.unique(indices_arr)
         else:
-            sorted_indices = np.asarray(indices)
+            sorted_indices = np.unique(indices_arr)
         for mask in self.update_list:
             if self.range_mask:
                 setattr(self, mask, ranges_from_array(sorted_indices))
-                setattr(self, f"{mask}_size", len(indices))
+                setattr(self, f"{mask}_size", sorted_indices.size)
             else:
                 comparison_array = np.zeros(getattr(self, mask).size, dtype=bool)
-                comparison_array[indices] = True
-                setattr(
-                    self, mask, np.logical_and(getattr(self, mask), comparison_array)
-                )
+                comparison_array[sorted_indices] = True
+                new_mask = np.logical_and(getattr(self, mask), comparison_array)
+                setattr(self, mask, new_mask)
+                setattr(self, f"{mask}_size", int(new_mask.sum()))
 
         return
 

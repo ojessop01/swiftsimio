@@ -107,3 +107,38 @@ def test_list_of_strings_to_arrays():
         assert (expected == real).all()
 
     return
+
+
+def test_ranges_from_array_duplicates():
+    """Duplicate sorted indices do not produce overlapping ranges."""
+    my_array = np.array([5, 5, 6, 10, 10], dtype=int)
+    assert np.array_equal(ranges_from_array(my_array), np.array([[5, 7], [10, 11]]))
+
+
+def test_index_dataset_empty_and_multidim():
+    """index_dataset supports empty and 2D/3D datasets."""
+    memfile = create_in_memory_hdf5()
+    try:
+        empty_dset = memfile.create_dataset(
+            "empty", data=np.empty((0, 3), dtype=np.float32)
+        )
+        out_empty = index_dataset(empty_dset, np.array([], dtype=int))
+        assert out_empty.shape == (0, 3)
+        assert out_empty.dtype == np.float32
+
+        data_3d = np.arange(60, dtype=np.float64).reshape((10, 2, 3))
+        dset_3d = memfile.create_dataset("d3", data=data_3d, chunks=(4, 2, 3))
+        idx = np.array([1, 2, 7], dtype=int)
+        assert np.array_equal(index_dataset(dset_3d, idx), data_3d[idx])
+    finally:
+        memfile.close()
+
+
+def test_list_of_strings_to_arrays_edge_cases():
+    """list_of_strings_to_arrays handles empty input, uppercase E, and mixed int/float."""
+    assert list_of_strings_to_arrays([]) == []
+    lines = ["0 1E-3 2", "1 2.5 3.5"]
+    out = list_of_strings_to_arrays(lines)
+    assert out[0].dtype == np.int64 and np.array_equal(out[0], [0, 1])
+    assert out[1].dtype == np.float64 and np.allclose(out[1], [1e-3, 2.5])
+    assert out[2].dtype == np.float64 and np.allclose(out[2], [2.0, 3.5])

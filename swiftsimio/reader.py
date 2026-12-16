@@ -137,9 +137,13 @@ def _generate_getter(
                     if mask is not None:
                         output_type = handle[field].dtype
                         output_shape = (
-                            (mask_size, handle[field].shape[1])
+                            (mask_size, *handle[field].shape[1:])
                             if handle[field].ndim > 1 and not use_columns
-                            else mask_size
+                            else (
+                                (mask_size, *handle[field].shape[2:])
+                                if handle[field].ndim > 2 and use_columns
+                                else mask_size
+                            )
                         )
                         setattr(
                             self,
@@ -154,7 +158,11 @@ def _generate_getter(
                                 ),
                                 unit,
                                 cosmo_factor=cf,
-                                name=description,
+                                name=(
+                                    f"{description} [Column {column_index}, {name}]"
+                                    if column_index is not None
+                                    else description
+                                ),
                                 compression=compression,
                                 comoving=not physical,
                                 valid_transform=valid_transform,
@@ -174,7 +182,11 @@ def _generate_getter(
                                 ),
                                 unit,
                                 cosmo_factor=cf,
-                                name=f"{description} [Column {column_index}, {name}]",
+                                name=(
+                                    f"{description} [Column {column_index}, {name}]"
+                                    if column_index is not None
+                                    else description
+                                ),
                                 compression=compression,
                                 comoving=not physical,
                                 valid_transform=valid_transform,
@@ -349,9 +361,11 @@ class __SWIFTGroupDataset(HandleProvider):
         self,
         filename: Path,
         group_metadata: SWIFTGroupMetadata,
-        handle: h5py.File,
+        handle: h5py.File | None,
     ) -> None:
-        super().__init__(handle.filename, handle=handle)
+        super().__init__(
+            handle.filename if handle is not None else filename, handle=handle
+        )
         self.units = group_metadata.units
 
         self.group = group_metadata.group
@@ -470,9 +484,12 @@ class __SWIFTNamedColumnDataset(HandleProvider):
         group_metadata: SWIFTGroupMetadata,
         named_columns: list[str],
         name: str,
-        handle: h5py.File,
+        handle: h5py.File | None,
     ) -> None:
-        super().__init__(handle.filename, handle=handle)
+        super().__init__(
+            handle.filename if handle is not None else group_metadata.filename,
+            handle=handle,
+        )
         self.field_path = field_path
         self.group_metadata = group_metadata
         self.metadata = group_metadata.metadata
@@ -538,6 +555,8 @@ class __SWIFTNamedColumnDataset(HandleProvider):
         bool
             ``True`` if the datasets match, ``False`` otherwise.
         """
+        if not isinstance(other, __class__):
+            return NotImplemented
         return self.named_columns == other.named_columns and self.name == other.name
 
 

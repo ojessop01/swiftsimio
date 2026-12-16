@@ -690,3 +690,55 @@ class TestSanitizeRegion:
         assert np.allclose(
             sanitized_region, np.vstack((0 * m.metadata.boxsize, m.metadata.boxsize)).T
         )
+
+
+def test_empty_spatial_mask_shape_and_ordered_slices(
+    cosmological_volume_only_single_local,
+):
+    """Empty spatial mask has shape (1, 2) int array compatible with OrderedSlices."""
+    from swiftsimio._ordered_slices import OrderedSlices
+
+    m = mask(cosmological_volume_only_single_local)
+    m.cell_mask = {k: np.zeros(len(m.centers), dtype=bool) for k in m.counts}
+    m._update_range_masks()
+    assert m.gas.ndim == 2
+    assert m.gas.shape[1] == 2
+    assert m.gas_size == 0
+    oslices = OrderedSlices(m.gas, 1)
+    assert len(oslices.slices) == 0
+
+
+def test_convert_masks_to_bool_preserves_size_and_allows_union(
+    cosmological_volume_only_single_local,
+):
+    """convert_masks_to_bool preserves *_size and allows subsequent union spatial masks."""
+    m = mask(cosmological_volume_only_single_local)
+    boxsize = m.metadata.boxsize
+    region1 = [[0 * b, 0.25 * b] for b in boxsize]
+    region2 = [[0.75 * b, 1.0 * b] for b in boxsize]
+
+    m.constrain_spatial(region1)
+    size_after_r1 = m.gas_size
+    assert size_after_r1 < m.metadata.n_gas
+
+    m.convert_masks_to_bool()
+    assert m.gas_size == size_after_r1
+    assert m.gas.sum() == size_after_r1
+
+    m.constrain_spatial(region2, union=True)
+    assert m.gas.sum() > size_after_r1
+    assert m.gas_size == m.gas.sum()
+
+
+def test_constrain_indices_duplicates_and_bool_size(soap_only_local):
+    """constrain_indices deduplicates indices and keeps *_size accurate."""
+    for range_mask in (True, False):
+        m = mask(soap_only_local)
+        if not range_mask:
+            m.convert_masks_to_bool()
+        m.constrain_indices([2, 2, 5, 5])
+        assert m.input_halos_size == 2
+        if range_mask:
+            assert np.array_equal(m.input_halos, np.array([[2, 3], [5, 6]]))
+        else:
+            assert m.input_halos.sum() == 2
