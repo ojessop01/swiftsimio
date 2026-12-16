@@ -6,7 +6,7 @@ import numpy as np
 from warnings import warn
 
 from typing import Callable
-from sympy import Symbol
+from sympy import Expr, Symbol
 from functools import reduce
 
 from swiftsimio import metadata
@@ -276,13 +276,33 @@ class __SWIFTWriterParticleDataset(object):
                 "U_M exponent": [dim_exponents[mass]],
                 "U_T exponent": [dim_exponents[temperature]],
                 "U_t exponent": [dim_exponents[time]],
-                "a-scale exponent": [
-                    float(getattr(field.cosmo_factor.expr, "exp", 1.0))
-                ],
+                "a-scale exponent": [_get_a_scale_exponent(field.cosmo_factor.expr)],
                 "h-scale exponent": [0.0],
             }
 
         return attributes_dict
+
+
+def _get_a_scale_exponent(expr: Expr) -> float:
+    """
+    Extract the scale-factor exponent from a ``cosmo_factor`` SymPy expression.
+
+    Parameters
+    ----------
+    expr : sympy.Expr
+        SymPy expression representing a power of ``a`` (e.g. ``1``, ``a``, ``a**-2``).
+
+    Returns
+    -------
+    float
+        The numeric exponent of ``a``.
+    """
+    if expr == 1:
+        return 0.0
+    base, exp = expr.as_base_exp()
+    if base != Symbol("a"):
+        raise ValueError(f"Unsupported cosmo_factor expression: {expr}")
+    return float(exp)
 
 
 def get_dimensions(dimension: unyt.dimensions) -> dict:
