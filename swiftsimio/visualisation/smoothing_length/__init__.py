@@ -11,7 +11,9 @@ __all__ = [
 ]
 
 backends_get_hsml = {
-    "histogram": lambda data: np.empty_like(data.masses),
+    # the histogram backend ignores smoothing lengths, provide zeros with length
+    # units so that we don't depend on (or need to convert) any other field
+    "histogram": lambda data: np.zeros_like(data.coordinates[:, 0]),
     "sph": _sph_get_hsml,
     "nearest_neighbours": _nearest_neighbours_get_hsml,
 }

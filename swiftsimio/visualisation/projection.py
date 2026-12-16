@@ -121,9 +121,10 @@ def project_pixel_grid(
                 raise ValueError(
                     "Projection depth of more than the box depth is not supported."
                 )
-            if (region_info["z_max"] % data.metadata.boxsize[2]) <= (
-                region_info["z_min"] % data.metadata.boxsize[2]
-            ):
+            # a zero-depth slab must not be treated as wrapping around the box
+            if region_info["z_range"] > 0 and (
+                region_info["z_max"] % data.metadata.boxsize[2]
+            ) <= (region_info["z_min"] % data.metadata.boxsize[2]):
                 z_mask = np.logical_or(
                     z <= region_info["z_max"] % data.metadata.boxsize[2],
                     z >= region_info["z_min"] % data.metadata.boxsize[2],

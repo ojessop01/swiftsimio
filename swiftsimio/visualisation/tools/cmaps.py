@@ -3,10 +3,13 @@
 from typing import Iterable
 
 import numpy as np
-import matplotlib
-from matplotlib.colors import rgb_to_hsv, hsv_to_rgb
 
 from swiftsimio.accelerated import jit
+from swiftsimio.optional_packages import MATPLOTLIB_AVAILABLE
+
+if MATPLOTLIB_AVAILABLE:
+    import matplotlib
+    from matplotlib.colors import rgb_to_hsv, hsv_to_rgb
 
 COLOR_MAP_GRID_SIZE = 256
 
@@ -75,8 +78,9 @@ def apply_color_map(
         (number_of_values, 4)
     )
 
-    norm_x = np.float32(len(map_grid) - 1)
-    norm_y = np.float32(len(map_grid[0]) - 1)
+    # the grid is indexed as [vertical, horizontal], consistent with ``plot``
+    norm_x = np.float32(len(map_grid[0]) - 1)
+    norm_y = np.float32(len(map_grid) - 1)
 
     for index in range(number_of_values):
         horizontal = norm_x * min(max(first_values[index], 0.0), 1.0)
@@ -86,7 +90,7 @@ def apply_color_map(
         vertical_base = np.int32(vertical)
 
         # Could do some more fancy interpolation but I'm sure this will do.
-        output_values[index] = map_grid[horizontal_base, vertical_base]
+        output_values[index] = map_grid[vertical_base, horizontal_base]
 
     return output_values
 
@@ -146,7 +150,7 @@ class Cmap2D(object):
 
         return self._color_map_grid
 
-    def plot(self, ax: matplotlib.axes.Axes, include_points: bool = False) -> None:
+    def plot(self, ax: "matplotlib.axes.Axes", include_points: bool = False) -> None:
         """
         Plot the color map on axes.
 
@@ -195,7 +199,7 @@ class Cmap2D(object):
             horizontal_values = np.array(horizontal_values)
 
         if isinstance(vertical_values, list) or isinstance(vertical_values, tuple):
-            vertical_values = np.ndarray(vertical_values)
+            vertical_values = np.array(vertical_values)
 
         output_shape = horizontal_values.shape + (4,)
 
@@ -279,7 +283,9 @@ class LinearSegmentedCmap2D(Cmap2D):
                     rgba_grid[x_ind, y_ind] += rgba * weight
                     weights += weight
 
-                rgba_grid[x_ind, y_ind] /= weights * 1.0001
+                # avoid NaN where no control point is within reach of this pixel
+                if weights > 0.0:
+                    rgba_grid[x_ind, y_ind] /= weights * 1.0001
 
         self._color_map_grid = rgba_grid
 
@@ -368,8 +374,9 @@ class LinearSegmentedCmap2DHSV(Cmap2D):
 
                     weights += weight
 
-                hsv_grid[x_ind, y_ind] /= weights * 1.0001
-                a_grid[x_ind, y_ind] /= weights * 1.0001
+                if weights > 0.0:
+                    hsv_grid[x_ind, y_ind] /= weights * 1.0001
+                    a_grid[x_ind, y_ind] /= weights * 1.0001
 
         self._color_map_grid = np.empty(
             COLOR_MAP_GRID_SIZE * COLOR_MAP_GRID_SIZE * 4, dtype=np.float32
@@ -419,9 +426,15 @@ class ImageCmap2D(Cmap2D):
                 "to use color maps generated from images."
             )
 
-        self._color_map_grid = (
-            np.array(Image.open(self.filename)).astype(np.float32) / 255.0
-        )
+        image = np.array(Image.open(self.filename)).astype(np.float32) / 255.0
+
+        if image.ndim == 3 and image.shape[-1] == 3:
+            # RGB image, add an opaque alpha channel
+            image = np.concatenate(
+                [image, np.ones(image.shape[:-1] + (1,), dtype=np.float32)], axis=-1
+            )
+
+        self._color_map_grid = image
 
         return
 

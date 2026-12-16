@@ -180,9 +180,9 @@ def scatter(
                     # If they exist, we must use the sub-sampled kernel.
 
                     dx_left = x_pos - np.float64(particle_cell_x) / float_res
-                    dx_right = 1.0 - dx_left
+                    dx_right = pixel_width - dx_left
                     dy_down = y_pos - np.float64(particle_cell_y) / float_res
-                    dy_up = 1.0 - dy_down
+                    dy_up = pixel_width - dy_down
 
                     overlaps_left = dx_left < kernel_width
                     overlaps_right = dx_right < kernel_width
@@ -205,7 +205,7 @@ def scatter(
                         # Use pre-calculated kernel with a basic dither to lay down
                         # overlap
                         for x_dither_cell in range(0, 2 * DITHER_EVALUATIONS):
-                            float_x_dither_cell = np.float64(x_dither_cell)
+                            float_x_dither_cell = np.float64(x_dither_cell) + 0.5
                             pixel_x = np.int32(
                                 np.floor(
                                     float_res
@@ -221,7 +221,7 @@ def scatter(
                                 )
                             )
                             for y_dither_cell in range(0, 2 * DITHER_EVALUATIONS):
-                                float_y_dither_cell = np.float64(y_dither_cell)
+                                float_y_dither_cell = np.float64(y_dither_cell) + 0.5
                                 pixel_y = np.int32(
                                     np.floor(
                                         float_res
