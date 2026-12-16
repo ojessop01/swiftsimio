@@ -974,6 +974,10 @@ def _parse_cosmo_factor_args(
         return None
     if cf is not None:
         if scale_factor is not None or scale_exponent is not None:
+            if scale_factor is None or scale_exponent is None:
+                raise ValueError(
+                    "Provide values for both `scale_factor` and `scale_exponent`."
+                )
             if cosmo_factor.create(scale_factor, scale_exponent) != cf:
                 raise ValueError(
                     "Provide either `cosmo_factor` or (`scale_factor` and "
@@ -1258,46 +1262,57 @@ class cosmo_array(unyt_array):
             return obj
 
         if isinstance(input_array, cosmo_array):
-            obj = input_array.view(cls)
-            if comoving is None:
-                # we could be dealing with unyt creating an object for us so copy the
-                # value across to avoid defaulting to None
-                obj.comoving = input_array.comoving
-
-            # let's trust what the input_array tells us about valid_transform.
-            # copy explicitly in case unyt is creating an object for us.
-            valid_transform = input_array.valid_transform
-
-            # do cosmo_factor first since it can be used in comoving/physical conversion:
-            cosmo_factor = (
+            input_cf = (
                 input_array.cosmo_factor
                 if input_array.cosmo_factor != NULL_CF
                 else None
             )
-            cosmo_factor = _parse_cosmo_factor_args(
-                cf=cosmo_factor,
+            if (
+                cosmo_factor is not None
+                and input_cf is not None
+                and cosmo_factor != input_cf
+            ):
+                raise ValueError(
+                    "Provide either `cosmo_factor` or (`scale_factor` and "
+                    "`scale_exponent`, not both (perhaps there was a `cosmo_factor` "
+                    "attached to the input array or scalar?)."
+                )
+            resolved_cf = _parse_cosmo_factor_args(
+                cf=cosmo_factor if cosmo_factor is not None else input_cf,
                 scale_factor=scale_factor,
                 scale_exponent=scale_exponent,
             )
-            if cosmo_factor is not None:
-                obj.cosmo_factor = cosmo_factor
-            else:
-                # we could be dealing with unyt creating an object for us so copy the
-                # value across to avoid defaulting to None
-                obj.cosmo_factor = input_array.cosmo_factor
 
-            if comoving is True:
-                obj.convert_to_comoving()
-            elif comoving is False:
-                obj.convert_to_physical()
-            # else is already copied from input_array
+            obj = super().__new__(
+                cls,
+                input_array,
+                units=units,
+                registry=registry,
+                dtype=dtype,
+                bypass_validation=bypass_validation,
+                name=name if name is not None else input_array.name,
+            )
+            if isinstance(obj, unyt_array) and not isinstance(obj, cls):
+                obj = obj.view(cls)
 
-            # only overwrite valid_transform after transforming so that invalid
-            # transformations raise:
-            obj.valid_transform = valid_transform
+            obj.comoving = input_array.comoving
+            obj.cosmo_factor = (
+                resolved_cf if resolved_cf is not None else input_array.cosmo_factor
+            )
+            obj.valid_transform = input_array.valid_transform
+
+            if comoving is True and obj.comoving is not True:
+                obj = obj.to_comoving()
+            elif comoving is False and obj.comoving is not False:
+                obj = obj.to_physical()
+
+            # Allow explicitly narrowing valid_transform when comoving is specified;
+            # otherwise preserve input_array.valid_transform.
+            if comoving is not None:
+                obj.valid_transform = input_array.valid_transform and valid_transform
             _verify_valid_transform_validity(obj)
             obj.compression = (
-                compression if compression is not None else obj.compression
+                compression if compression is not None else input_array.compression
             )
 
             return obj
@@ -1568,6 +1583,8 @@ class cosmo_array(unyt_array):
             self.convert_to_comoving(units, equivalence=equivalence, **kwargs)
         elif comoving is False:
             self.convert_to_physical(units, equivalence=equivalence, **kwargs)
+        elif units is not None:
+            self.convert_to_units(units, equivalence=equivalence, **kwargs)
 
     def convert_to_comoving(
         self,
@@ -1616,12 +1633,17 @@ class cosmo_array(unyt_array):
         swiftsimio.objects.cosmo_array.to_comoving_value
         swiftsimio.objects.cosmo_array.to_value
         """
+        if not self.comoving:
+            if (
+                not self.valid_transform
+                or self.comoving is None
+                or self.cosmo_factor.a_factor is None
+            ):
+                raise InvalidConversionError
         if units is not None:
             self.convert_to_units(units, equivalence=equivalence, **kwargs)
         if self.comoving:
             return
-        if not self.valid_transform or self.comoving is None:
-            raise InvalidConversionError
         # Best to just modify values as otherwise we're just going to have
         # to do a convert_to_units anyway.
         values = self.d
@@ -1675,18 +1697,19 @@ class cosmo_array(unyt_array):
         swiftsimio.objects.cosmo_array.to_comoving_value
         swiftsimio.objects.cosmo_array.to_value
         """
-        if units is not None:
-            self.convert_to_units(units, equivalence=equivalence, **kwargs)
         if self.comoving is None:
             raise InvalidConversionError
-        elif not self.comoving:
+        if self.comoving and self.cosmo_factor.a_factor is None:
+            raise InvalidConversionError
+        if units is not None:
+            self.convert_to_units(units, equivalence=equivalence, **kwargs)
+        if not self.comoving:
             return
-        else:  # self.comoving
-            # Best to just modify values as otherwise we're just going to have
-            # to do a convert_to_units anyway.
-            values = self.d
-            values *= self.cosmo_factor.a_factor
-            self.comoving = False
+        # Best to just modify values as otherwise we're just going to have
+        # to do a convert_to_units anyway.
+        values = self.d
+        values *= self.cosmo_factor.a_factor
+        self.comoving = False
 
     def to_physical(
         self,
@@ -2104,7 +2127,7 @@ class cosmo_array(unyt_array):
         bool
             ``True`` if compatible, ``False`` otherwise.
         """
-        return (not self.comoving) or (self.cosmo_factor.a_factor == 1.0)
+        return (self.comoving is False) or (self.cosmo_factor.a_factor == 1.0)
 
     @classmethod
     def from_astropy(
@@ -2162,7 +2185,8 @@ class cosmo_array(unyt_array):
         obj.comoving = comoving
         obj.cosmo_factor = cosmo_factor
         obj.compression = compression
-        obj.valid_trasform = valid_transform
+        obj.valid_transform = valid_transform if comoving is not None else False
+        _verify_valid_transform_validity(obj)
 
         return obj
 
@@ -2224,7 +2248,8 @@ class cosmo_array(unyt_array):
         obj.comoving = comoving
         obj.cosmo_factor = cosmo_factor
         obj.compression = compression
-        obj.valid_trasform = valid_transform
+        obj.valid_transform = valid_transform if comoving is not None else False
+        _verify_valid_transform_validity(obj)
 
         return obj
 
@@ -2485,7 +2510,9 @@ class cosmo_array(unyt_array):
         ~swiftsimio.objects.cosmo_array
             The result of the multiplication.
         """
-        return self.__mul__(b)
+        if isinstance(b, _AHelper) or getattr(b, "is_Unit", False):
+            return self.__mul__(b)
+        return super().__imul__(b)
 
     def __truediv__(
         self,
@@ -2570,7 +2597,9 @@ class cosmo_array(unyt_array):
         ~swiftsimio.objects.cosmo_array
             The result of the division.
         """
-        return self.__truediv__(b)
+        if isinstance(b, _AHelper) or getattr(b, "is_Unit", False):
+            return self.__truediv__(b)
+        return super().__itruediv__(b)
 
 
 class cosmo_quantity(cosmo_array, unyt_quantity):
@@ -2697,6 +2726,7 @@ class cosmo_quantity(cosmo_array, unyt_quantity):
                 valid_transform=valid_transform,
                 compression=compression,
             )
+            return result
 
         if not isinstance(input_scalar, (numeric_type, np.ndarray)):
             raise RuntimeError("cosmo_quantity values must be numeric")
