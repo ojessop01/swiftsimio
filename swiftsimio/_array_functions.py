@@ -923,6 +923,10 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
         If the input arrays cannot be coerced to a consistent state of ``comoving``.
     """
     _default_cm: bool = kwargs.pop("_default_cm", True)
+    # ``out`` is an output buffer written in-place: never coerce it (that would write
+    # into a temporary copy) and don't let it influence the comoving state of inputs.
+    has_out = "out" in kwargs
+    out = kwargs.pop("out", None)
     # test isinstance(arg, cosmo_array) instead of hasattr(arg, "comoving"):
     # _AHelper.comoving -> _AHelper can cause problems
     cms = [
@@ -997,6 +1001,9 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
     else:
         # mixed compressions, strip it off
         ret_comp = None
+    if has_out:
+        kwargs["out"] = out
+        kw_cfs["out"] = getattr(out, "cosmo_factor", None)
     return {
         "args": args,
         "kwargs": kwargs,
@@ -1294,7 +1301,7 @@ def _default_oplist_wrapper(unyt_func: Callable) -> Callable:
         """
         helper_result = _prepare_array_func_args(*args, **kwargs)
         helper_result_oplist = _prepare_array_func_args(*args[0])
-        ret_cf = _preserve_cosmo_factor(helper_result_oplist["cfs"][0])
+        ret_cf = _preserve_cosmo_factor(*helper_result_oplist["cfs"])
         res = unyt_func(
             helper_result_oplist["args"],
             *helper_result["args"][1:],
@@ -1402,9 +1409,7 @@ def histogram_bin_edges(  # noqa: ANN202
     else:
         # bins based on values in a
         ret_cf = _preserve_cosmo_factor(helper_result["cfs"][0])
-        res = unyt_histogram_bin_edges(
-            *helper_result["args"], **helper_result["kwargs"]
-        )
+    res = unyt_histogram_bin_edges(*helper_result["args"], **helper_result["kwargs"])
     return _return_helper(res, helper_result, ret_cf)
 
 
@@ -1689,8 +1694,35 @@ def _recursive_to_comoving(lst: list) -> list:
     for item in lst:
         if isinstance(item, list):
             ret_lst.append(_recursive_to_comoving(item))
-        else:
+        elif isinstance(item, objects.cosmo_array):
             ret_lst.append(item.to_comoving())
+        else:
+            ret_lst.append(item)
+    return ret_lst
+
+
+def _recursive_to_physical(lst: list) -> list:
+    """
+    Recursively convert to physical coordinates.
+
+    Parameters
+    ----------
+    lst : list[cosmo_array]
+        List of arrays (possibly nested lists) to convert.
+
+    Returns
+    -------
+    list
+        Matching (nested) lists in physical units.
+    """
+    ret_lst = list()
+    for item in lst:
+        if isinstance(item, list):
+            ret_lst.append(_recursive_to_physical(item))
+        elif isinstance(item, objects.cosmo_array):
+            ret_lst.append(item.to_physical())
+        else:
+            ret_lst.append(item)
     return ret_lst
 
 
@@ -1723,8 +1755,9 @@ def _prepare_array_block_args(lst: list, recursing: bool = False) -> dict | list
     cms = [hr["comoving"] for hr in helper_results]
     vts = [hr["valid_transform"] for hr in helper_results]
     comps = [hr["compression"] for hr in helper_results]
-    cfs = [hr["cfs"] for hr in helper_results]
+    cfs = [hr["cfs"][0] for hr in helper_results]
     convert_to_cm = False
+    convert_to_phys = False
     if all(cms):
         ret_cm = True
     elif all([cm is None for cm in cms]):
@@ -1736,6 +1769,10 @@ def _prepare_array_block_args(lst: list, recursing: bool = False) -> dict | list
         )
     elif all([cm is False for cm in cms]):
         ret_cm = False
+    elif any(cm is False and vt is False for cm, vt in zip(cms, vts)):
+        # mix of True and False, but some physical input can't be made comoving
+        ret_cm = False
+        convert_to_phys = True
     else:
         # mix of True and False only
         ret_cm = True
@@ -1751,6 +1788,8 @@ def _prepare_array_block_args(lst: list, recursing: bool = False) -> dict | list
             raise ValueError("Mixed cosmo_factor values in input.")
     if convert_to_cm:
         ret_lst = _recursive_to_comoving(lst)
+    elif convert_to_phys:
+        ret_lst = _recursive_to_physical(lst)
     else:
         ret_lst = lst
     return {
@@ -1884,13 +1923,7 @@ def copyto(  # noqa: ANN202
         # if we're copyting across two
         _preserve_cosmo_factor(helper_result["cfs"][0], helper_result["cfs"][1])
     # must pass dst directly here because it's modified in-place
-    if isinstance(src, objects.cosmo_array):
-        comoving = getattr(dst, "comoving", None)
-        if comoving:
-            src.convert_to_comoving()
-        elif comoving is False:
-            src.convert_to_physical()
-    unyt_copyto(dst, src, **helper_result["kwargs"])
+    unyt_copyto(dst, _match_comoving(dst, src), **helper_result["kwargs"])
 
 
 @implements(np.prod)
@@ -1972,8 +2005,13 @@ def choose(  # noqa: ANN202
     helper_result = _prepare_array_func_args(a, choices, out=out, mode=mode)
     helper_result_choices = _prepare_array_func_args(*choices)
     ret_cf = _preserve_cosmo_factor(*helper_result_choices["cfs"])
-    res = unyt_choose(*helper_result["args"], **helper_result["kwargs"])
-    return _return_helper(res, helper_result, ret_cf, out=out)
+    # pass the choices coerced to a common comoving state
+    res = unyt_choose(
+        helper_result["args"][0],
+        list(helper_result_choices["args"]),
+        **helper_result["kwargs"],
+    )
+    return _return_helper(res, helper_result_choices, ret_cf, out=out)
 
 
 @implements(np.insert)
@@ -2090,13 +2128,54 @@ def savetxt(  # noqa numpydoc ignore=GL08
 
 @implements(np.apply_over_axes)
 def apply_over_axes(func, a, axes):  # noqa:ANN001,ANN202 numpydoc ignore=GL08
-    res = func(a, axes[0])
-    if len(axes) > 1:
-        # this function is recursive by nature,
-        # here we intentionally do not call the base _implementation
-        return np.apply_over_axes(func, res, axes[1:])
-    else:
-        return res
+    # mirrors numpy's implementation, which re-inserts reduced axes so that the
+    # remaining axis indices stay valid
+    val = a
+    N = a.ndim
+    if np.ndim(axes) == 0:
+        axes = (axes,)
+    for axis in axes:
+        if axis < 0:
+            axis = N + axis
+        res = func(val, axis)
+        if res.ndim != val.ndim:
+            res = np.expand_dims(res, axis)
+            if res.ndim != val.ndim:
+                raise ValueError(
+                    "function is not returning an array of the correct shape"
+                )
+        val = res
+    return val
+
+
+def _match_comoving(target: object, value: object) -> object:
+    """
+    Get a copy of ``value`` in the same comoving/physical state as ``target``.
+
+    Used by functions that write ``value`` into ``target`` in-place, so that the
+    caller's ``value`` is not modified.
+
+    Parameters
+    ----------
+    target : object
+        The array that will be written into.
+
+    value : object
+        The values to be written.
+
+    Returns
+    -------
+    object
+        ``value``, converted (as a copy) if needed.
+    """
+    if not isinstance(value, objects.cosmo_array):
+        return value
+    comoving = getattr(target, "comoving", None)
+    if comoving and value.comoving is False:
+        return value.to_comoving()
+    elif comoving is False and value.comoving:
+        return value.to_physical()
+    return value
 
 
 @implements(np.fill_diagonal)
@@ -2104,12 +2183,7 @@ def fill_diagonal(a, val, wrap=False):  # noqa numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(a, val, wrap=wrap)
     _preserve_cosmo_factor(helper_result["cfs"][0], helper_result["cfs"][1])
     # must pass a directly here because it's modified in-place
-    comoving = getattr(a, "comoving", None)
-    if comoving:
-        val.convert_to_comoving()
-    elif comoving is False:
-        val.convert_to_physical()
-    unyt_fill_diagonal(a, val, **helper_result["kwargs"])
+    unyt_fill_diagonal(a, _match_comoving(a, val), **helper_result["kwargs"])
 
 
 implements(np.isin)(_default_comparison_wrapper(unyt_isin))
@@ -2120,13 +2194,7 @@ def place(arr, mask, vals):  # noqa: ANN001, ANN202 numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(arr, mask, vals)
     _preserve_cosmo_factor(helper_result["cfs"][0], helper_result["cfs"][2])
     # must pass arr directly here because it's modified in-place
-    if isinstance(vals, objects.cosmo_array):
-        comoving = getattr(arr, "comoving", None)
-        if comoving:
-            vals.convert_to_comoving()
-        elif comoving is False:
-            vals.convert_to_physical()
-    unyt_place(arr, mask, vals)
+    unyt_place(arr, mask, _match_comoving(arr, vals))
 
 
 @implements(np.put)
@@ -2134,13 +2202,7 @@ def put(a, ind, v, mode="raise"):  # noqa: ANN001,ANN202 numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(a, ind, v, mode=mode)
     _preserve_cosmo_factor(helper_result["cfs"][0], helper_result["cfs"][2])
     # must pass arr directly here because it's modified in-place
-    if isinstance(v, objects.cosmo_array):
-        comoving = getattr(a, "comoving", None)
-        if comoving:
-            v.convert_to_comoving()
-        elif comoving is False:
-            v.convert_to_physical()
-    unyt_put(a, ind, v, **helper_result["kwargs"])
+    unyt_put(a, ind, _match_comoving(a, v), **helper_result["kwargs"])
 
 
 @implements(np.put_along_axis)
@@ -2153,13 +2215,7 @@ def put_along_axis(  # noqa: ANN202
     helper_result = _prepare_array_func_args(arr, indices, values, axis)
     _preserve_cosmo_factor(helper_result["cfs"][0], helper_result["cfs"][2])
     # must pass arr directly here because it's modified in-place
-    if isinstance(values, objects.cosmo_array):
-        comoving = getattr(arr, "comoving", None)
-        if comoving:
-            values.convert_to_comoving()
-        elif comoving is False:
-            values.convert_to_physical()
-    unyt_put_along_axis(arr, indices, values, axis)
+    unyt_put_along_axis(arr, indices, _match_comoving(arr, values), axis)
 
 
 @implements(np.putmask)
@@ -2167,13 +2223,7 @@ def putmask(a, mask, values):  # noqa: ANN001,ANN202 numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(a, mask, values)
     _preserve_cosmo_factor(helper_result["cfs"][0], helper_result["cfs"][2])
     # must pass arr directly here because it's modified in-place
-    if isinstance(values, objects.cosmo_array):
-        comoving = getattr(a, "comoving", None)
-        if comoving:
-            values.convert_to_comoving()
-        elif comoving is False:
-            values.convert_to_physical()
-    unyt_putmask(a, mask, values)
+    unyt_putmask(a, mask, _match_comoving(a, values))
 
 
 implements(np.searchsorted)(
@@ -2183,15 +2233,17 @@ implements(np.searchsorted)(
 
 @implements(np.select)
 def select(condlist, choicelist, default=0):  # noqa: ANN001,ANN202 numpydoc ignore=GL08
-    helper_result = _prepare_array_func_args(condlist, choicelist, default=default)
-    helper_result_choicelist = _prepare_array_func_args(*choicelist)
+    if isinstance(default, objects.cosmo_array):
+        # default must be coerced together with the choices
+        helper_result_choicelist = _prepare_array_func_args(*choicelist, default)
+        choices = list(helper_result_choicelist["args"][:-1])
+        default = helper_result_choicelist["args"][-1]
+    else:
+        helper_result_choicelist = _prepare_array_func_args(*choicelist)
+        choices = list(helper_result_choicelist["args"])
     ret_cf = _preserve_cosmo_factor(*helper_result_choicelist["cfs"])
-    res = unyt_select(
-        helper_result["args"][0],
-        helper_result_choicelist["args"],
-        **helper_result["kwargs"],
-    )
-    return _return_helper(res, helper_result, ret_cf)
+    res = unyt_select(condlist, choices, default=default)
+    return _return_helper(res, helper_result_choicelist, ret_cf)
 
 
 implements(np.setdiff1d)(
@@ -2217,20 +2269,33 @@ def clip(  # noqa: ANN202
     max=np._NoValue,  # noqa: ANN001
     **kwargs,  # noqa: ANN003
 ):  # numpydoc ignore=GL08
-    # can't work out how to properly handle min and max,
-    # just leave them in kwargs I guess (might be a numpy version conflict?)
+    # NumPy>=2.1 accepts ``min``/``max`` as aliases for ``a_min``/``a_max``
+    if min is not np._NoValue:
+        a_min = min
+    if max is not np._NoValue:
+        a_max = max
+    a_min = None if a_min is np._NoValue else a_min
+    a_max = None if a_max is np._NoValue else a_max
     helper_result = _prepare_array_func_args(
         a, a_min=a_min, a_max=a_max, out=out, **kwargs
     )
+    # only check cosmo_factors of bounds that were provided, avoids warning on None
     ret_cf = _preserve_cosmo_factor(
         helper_result["cfs"][0],
-        helper_result["kw_cfs"]["a_min"],
-        helper_result["kw_cfs"]["a_max"],
+        *[
+            helper_result["kw_cfs"][k]
+            for k, v in (("a_min", a_min), ("a_max", a_max))
+            if v is not None
+        ],
     )
+    # unyt can't handle a missing bound, use an infinite one in matching units
+    units = getattr(a, "units", unyt.dimensionless)
+    lower = helper_result["kwargs"]["a_min"]
+    upper = helper_result["kwargs"]["a_max"]
     res = unyt_clip(
         helper_result["args"][0],
-        helper_result["kwargs"]["a_min"],
-        helper_result["kwargs"]["a_max"],
+        unyt_quantity(-np.inf, units) if lower is None else lower,
+        unyt_quantity(np.inf, units) if upper is None else upper,
         out=helper_result["kwargs"]["out"],
         **kwargs,
     )
@@ -2241,8 +2306,8 @@ def clip(  # noqa: ANN202
 def where(condition, *args):  # noqa: ANN001,ANN002,ANN202 numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(condition, *args)
     if len(args) == 0:  # just condition
-        ret_cf = _return_without_cosmo_factor(helper_result["cfs"][0])
-        res = unyt_where(*helper_result["args"], **helper_result["kwargs"])
+        _return_without_cosmo_factor(helper_result["cfs"][0])
+        return unyt_where(*helper_result["args"], **helper_result["kwargs"])
     elif len(args) < 2:
         # error message borrowed from numpy 1.24.1
         raise ValueError("either both or neither of x and y should be given")
@@ -2304,10 +2369,15 @@ def unwrap(  # noqa: ANN202
     helper_result = _prepare_array_func_args(
         p, discont=discont, axis=axis, period=period
     )
+    # only check cosmo_factors of arguments that were actually provided as arrays,
+    # avoids spurious warnings about the default ``discont`` and ``period``
     ret_cf = _preserve_cosmo_factor(
         helper_result["cfs"][0],
-        helper_result["kw_cfs"]["discont"],
-        helper_result["kw_cfs"]["period"],
+        *[
+            helper_result["kw_cfs"][k]
+            for k, v in (("discont", discont), ("period", period))
+            if isinstance(v, objects.cosmo_array)
+        ],
     )
     res = unyt_unwrap(*helper_result["args"], **helper_result["kwargs"])
     return _return_helper(res, helper_result, ret_cf)
@@ -2322,12 +2392,24 @@ def interp(  # noqa: ANN202
     right=None,  # noqa: ANN001
     period=None,  # noqa: ANN001
 ):  # numpydoc ignore=GL08
-    helper_result = _prepare_array_func_args(
-        x, xp, fp, left=left, right=right, period=period
+    # x and xp (domain) are independent of fp, left and right (codomain)
+    helper_result_x = _prepare_array_func_args(x, xp, period=period)
+    helper_result_f = _prepare_array_func_args(fp, left=left, right=right)
+    ret_cf = _preserve_cosmo_factor(
+        helper_result_f["cfs"][0],
+        *[
+            helper_result_f["kw_cfs"][k]
+            for k, v in (("left", left), ("right", right))
+            if isinstance(v, objects.cosmo_array)
+        ],
     )
-    ret_cf = _preserve_cosmo_factor(helper_result["cfs"][2])
-    res = unyt_interp(*helper_result["args"], **helper_result["kwargs"])
-    return _return_helper(res, helper_result, ret_cf)
+    res = unyt_interp(
+        *helper_result_x["args"],
+        *helper_result_f["args"],
+        **helper_result_f["kwargs"],
+        **helper_result_x["kwargs"],
+    )
+    return _return_helper(res, helper_result_f, ret_cf)
 
 
 @implements(np.array_repr)
@@ -2374,7 +2456,6 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):  # noqa: ANN001,ANN202 numpydoc ignor
     return _return_helper(res, helper_result, ret_cf)
 
 
-implements(np.isin)(_default_comparison_wrapper(unyt_isin))
 implements(np.take)(_default_unary_wrapper(unyt_take, _preserve_cosmo_factor))
 
 # Now we wrap functions that unyt does not handle explicitly:
@@ -2406,9 +2487,8 @@ def average(  # noqa: ANN202
     else:
         super_average = np.average._implementation
 
-    res = super_average(
-        a, axis=axis, weights=weights, returned=returned, keepdims=keepdims
-    )
+    # use the coerced inputs so that the comoving state of the result is correct
+    res = super_average(*helper_result["args"], **helper_result["kwargs"])
     ret_cf_avg = _preserve_cosmo_factor(helper_result["cfs"][0])
     if returned:
         avg, wsum = res

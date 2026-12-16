@@ -1695,3 +1695,183 @@ class TestArrayCreation:
         assert cosmo_out.cosmo_factor == cosmo_in.cosmo_factor
         assert cosmo_out.valid_transform == cosmo_in.valid_transform
         assert cosmo_out.compression == cosmo_in.compression
+
+
+class TestNumpySelectionInplaceAndOut:
+    """Regression tests for selection, stacking, in-place and ``out`` handling."""
+
+    @staticmethod
+    def _c(
+        x: list, comoving: bool = True, exp: float = 1, **kwargs: dict
+    ) -> cosmo_array:
+        """
+        Make a test array at ``a=0.5``.
+
+        Parameters
+        ----------
+        x : list
+            The values.
+
+        comoving : bool
+            Comoving flag.
+
+        exp : float
+            The scale factor exponent.
+
+        **kwargs : dict
+            Extra kwargs for :class:`~swiftsimio.objects.cosmo_array`.
+
+        Returns
+        -------
+        cosmo_array
+            The test array.
+        """
+        return cosmo_array(
+            x,
+            u.Mpc,
+            comoving=comoving,
+            scale_factor=0.5,
+            scale_exponent=exp,
+            **kwargs,
+        )
+
+    def test_histogram_bin_edges_explicit_bins(self):
+        """Explicit bin edges do not raise UnboundLocalError."""
+        c = self._c([1.0, 2.0, 3.0])
+        res = np.histogram_bin_edges(c, bins=self._c([0.0, 2.0, 4.0]))
+        assert np.allclose(res.to_value(u.Mpc), [0.0, 2.0, 4.0])
+
+    def test_where_single_argument(self):
+        """One-argument np.where returns indices."""
+        res = np.where(self._c([0.0, 1.0, 2.0]))
+        assert np.array_equal(res[0], [1, 2])
+
+    def test_block(self):
+        """np.block attaches a cosmo_factor, not a list."""
+        c = self._c([1.0, 2.0])
+        res = np.block([[c, c]])
+        assert isinstance(res.cosmo_factor, cosmo_factor)
+        assert res.cosmo_factor == c.cosmo_factor
+        # a physical block that can't be transformed forces a physical result
+        p = self._c([1.0, 2.0], comoving=False, valid_transform=False)
+        res = np.block([c, p])
+        assert res.comoving is False
+        assert np.allclose(res.to_value(u.Mpc), [0.5, 1.0, 1.0, 2.0])
+
+    def test_concatenate_checks_all_cosmo_factors(self):
+        """Concatenation of arrays with different cosmo_factors raises."""
+        with pytest.raises(ValueError, match="cosmo_factors that differ"):
+            np.concatenate([self._c([1.0], exp=1), self._c([1.0], exp=2)])
+
+    def test_apply_over_axes(self):
+        """apply_over_axes keeps reduced axes, matching numpy."""
+        c = cosmo_array(
+            np.ones((2, 3, 4)), u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        res = np.apply_over_axes(np.sum, c, [0, 2])
+        assert res.shape == (1, 3, 1)
+        assert np.allclose(res.to_value(u.Mpc), 8.0)
+
+    def test_choose_and_select(self):
+        """Choices are coerced to a common state and the result has a comoving flag."""
+        c = self._c([10.0, 10.0])
+        p = self._c([2.0, 2.0], comoving=False)
+        res = np.choose([0, 1], [c, p])
+        assert res.comoving is True
+        assert np.allclose(res.to_value(u.Mpc), [10.0, 4.0])
+        res = np.select([np.array([True, False])], [c], default=self._c([1.0, 1.0]))
+        assert res.comoving is True
+
+    @pytest.mark.parametrize(
+        "func",
+        (
+            lambda dst, src: np.copyto(dst, src),
+            lambda dst, src: np.place(dst, np.ones(dst.shape, dtype=bool), src),
+            lambda dst, src: np.put(dst, [0, 1], src),
+            lambda dst, src: np.putmask(dst, np.ones(dst.shape, dtype=bool), src),
+            lambda dst, src: np.put_along_axis(dst, np.array([0, 1]), src, axis=0),
+        ),
+    )
+    def test_inplace_functions_do_not_mutate_source(self, func):
+        """Functions writing into ``dst`` must not convert ``src`` in-place."""
+        dst = self._c([0.0, 0.0], comoving=False)
+        src = self._c([2.0, 4.0], comoving=True)
+        func(dst, src)
+        assert src.comoving is True
+        assert np.allclose(src.to_value(u.Mpc), [2.0, 4.0])
+        assert np.allclose(dst.to_value(u.Mpc), [1.0, 2.0])
+
+    def test_fill_diagonal(self):
+        """fill_diagonal works with a scalar and does not mutate cosmo input."""
+        a = cosmo_array(
+            np.ones((2, 2)), u.Mpc, comoving=False, scale_factor=0.5, scale_exponent=1
+        )
+        np.fill_diagonal(a, 0.0)
+        assert np.allclose(np.diag(a.to_value(u.Mpc)), 0.0)
+        val = cosmo_quantity(
+            2.0, u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        np.fill_diagonal(a, val)
+        assert val.comoving is True
+        assert np.allclose(np.diag(a.to_value(u.Mpc)), 1.0)
+
+    def test_out_kwarg_written(self):
+        """``out`` with a different comoving state is written to, not a copy."""
+        c = cosmo_array(
+            np.eye(2), u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        out = cosmo_array(
+            np.zeros((2, 2)),
+            u.Mpc**2,
+            comoving=False,
+            scale_factor=0.5,
+            scale_exponent=2,
+        )
+        res = np.dot(c, c, out=out)
+        assert np.allclose(out.to_value(u.Mpc**2), np.eye(2))
+        assert out.comoving is True
+        assert np.allclose(res.to_value(u.Mpc**2), np.eye(2))
+
+    def test_clip_min_max_kwargs(self):
+        """np.clip accepts ``min``/``max`` and ``None`` bounds without warnings."""
+        c = self._c([1.0, 5.0, 10.0])
+        if NUMPY_VERSION >= Version("2.1"):
+            res = np.clip(c, min=self._c([2.0]), max=self._c([8.0]))
+            assert np.allclose(res.to_value(u.Mpc), [2.0, 5.0, 8.0])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = np.clip(c, None, self._c([8.0]))
+        assert np.allclose(res.to_value(u.Mpc), [1.0, 5.0, 8.0])
+
+    def test_average_uses_coerced_inputs(self):
+        """Weighted average labels and values agree on the comoving state."""
+        a = self._c([2.0, 4.0], comoving=False)
+        w = cosmo_array(
+            [1.0, 1.0],
+            u.dimensionless,
+            comoving=True,
+            scale_factor=0.5,
+            scale_exponent=0,
+        )
+        res = np.average(a, weights=w)
+        assert np.isclose(res.to_physical_value(u.Mpc), 3.0)
+
+    def test_interp_independent_domain_and_codomain(self):
+        """Domain and codomain comoving states are coerced independently."""
+        x = self._c([1.5], comoving=True)
+        xp = self._c([1.0, 2.0], comoving=True)
+        fp = cosmo_array(
+            [10.0, 20.0], u.K, comoving=False, scale_factor=0.5, scale_exponent=0
+        )
+        res = np.interp(x, xp, fp)
+        assert res.comoving is False
+        assert np.allclose(res.to_value(u.K), [15.0])
+
+    def test_unwrap_no_warning(self):
+        """np.unwrap with default arguments does not warn."""
+        p = cosmo_array(
+            [0.0, 7.0], u.rad, comoving=True, scale_factor=0.5, scale_exponent=0
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            np.unwrap(p)
