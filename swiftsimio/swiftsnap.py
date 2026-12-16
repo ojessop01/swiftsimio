@@ -1,4 +1,4 @@
-#!python3
+#!/usr/bin/env python3
 """
 ``swiftsnap``: check the metadata of a SWIFT snapshot easily from the command line.
 
@@ -115,7 +115,7 @@ def swiftsnap() -> None:
         exit(0)
 
     if args.scale_factor:
-        scale_factors = [f"{snap.a:.4g}" for snap in metadata_list]
+        scale_factors = [f"{snap.scale_factor:.4g}" for snap in metadata_list]
         print("\n".join(scale_factors))
         exit(0)
 
@@ -163,7 +163,10 @@ def swiftsnap() -> None:
         print()
 
         # Current state information
-        time_string = f"Simulation state: z={data.z:.4g}, a={data.a:.4g}, t={data.time.to(data.units.time.units):.4g}"
+        time_string = (
+            f"Simulation state: z={data.z:.4g}, a={data.scale_factor:.4g}, "
+            f"t={data.time.to(data.units.time.units):.4g}"
+        )
         print(f"{time_string}")
         print()
         try:
@@ -173,13 +176,13 @@ def swiftsnap() -> None:
         print()
 
         # Physics information
-        print(f"Gravity scheme: {decode(data.gravity_scheme.get('Scheme', b'None'))}")
+        gravity_scheme = data.gravity_scheme or {}
+        print(f"Gravity scheme: {decode(gravity_scheme.get('Scheme', b'None'))}")
 
-        print(
-            f"Hydrodynamics scheme: {decode(data.hydro_scheme.get('Scheme', b'None'))}"
-        )
+        hydro_scheme = data.hydro_scheme or {}
+        print(f"Hydrodynamics scheme: {decode(hydro_scheme.get('Scheme', b'None'))}")
 
-        for name, scheme in data.subgrid_scheme.items():
+        for name, scheme in (data.subgrid_scheme or {}).items():
             if name != "NamedColumns":
                 print(f"{name.replace('Model', 'model')}: {decode(scheme)}")
 

@@ -273,14 +273,21 @@ def _generate_group_attr_getter(
         with self.open_file() as handle:
             value = handle[group].attrs[attr_name]
 
-        unit_loader = self.metadata.get_group_attribute_units(name)
-        unit = unit_loader(self.metadata.units)
-        comoving = self.metadata.get_group_attribute_comoving(name)
-        cf = self.metadata.get_group_attribute_cosmo_factor(name)
+        if isinstance(value, (bytes, np.bytes_)):
+            parsed = value.decode("utf-8")
+        elif isinstance(value, str) or (
+            isinstance(value, np.ndarray) and value.dtype.kind in ("S", "U", "O")
+        ):
+            parsed = value
+        else:
+            unit_loader = self.metadata.get_group_attribute_units(name)
+            unit = unit_loader(self.metadata.units)
+            comoving = self.metadata.get_group_attribute_comoving(name)
+            cf = self.metadata.get_group_attribute_cosmo_factor(name)
 
-        parsed = cosmo_array(
-            np.atleast_1d(value), unit, comoving=comoving, cosmo_factor=cf
-        ).squeeze()
+            parsed = cosmo_array(
+                np.atleast_1d(value), unit, comoving=comoving, cosmo_factor=cf
+            ).squeeze()
 
         setattr(self, f"_{name}", parsed)
         return parsed

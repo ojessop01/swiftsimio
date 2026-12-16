@@ -165,7 +165,11 @@ class SWIFTMetadata(HandleProvider, ABC):
             data = self.handle["SubgridScheme/NamedColumns"]
 
             self.named_columns = {
-                k: [x.decode("utf-8") for x in data[k][:]] for k in data.keys()
+                k: [
+                    x.decode("utf-8") if hasattr(x, "decode") else str(x)
+                    for x in data[k][:]
+                ]
+                for k in data.keys()
             }
         except KeyError:
             self.named_columns = {}
@@ -370,11 +374,12 @@ class SWIFTMetadata(HandleProvider, ABC):
             self.reduced_lightspeed = None
 
         # Store these separately as self.n_gas = number of gas particles for example
+        num_part = getattr(self, "num_part", [])
         for part_number, (_, part_name) in enumerate(
             metadata.particle_types.particle_name_underscores.items()
         ):
             try:
-                setattr(self, f"n_{part_name}", self.num_part[part_number])
+                setattr(self, f"n_{part_name}", num_part[part_number])
             except IndexError:
                 # Backwards compatibility; mass/number table can change size.
                 setattr(self, f"n_{part_name}", 0)
@@ -769,6 +774,10 @@ class SWIFTGroupMetadata(HandleProvider):
                     """
                     return sum(1 for c in s if c.isupper())
 
+                if len(field_names) == 0:
+                    named_columns[field] = []
+                    continue
+
                 mean_num_capitals = sum(map(num_capitals, field_names)) / len(
                     field_names
                 )
@@ -993,12 +1002,16 @@ class SWIFTSnapshotMetadata(SWIFTMetadata):
 
                     x = "Dust"
 
-                named_column_name_x = [
+                matches_x = [
                     key for key in self.named_columns.keys() if key.startswith(x)
-                ][0]
-                named_column_name_y = [
+                ]
+                matches_y = [
                     key for key in self.named_columns.keys() if key.startswith(y)
-                ][0]
+                ]
+                if not matches_x or not matches_y:
+                    continue
+                named_column_name_x = matches_x[0]
+                named_column_name_y = matches_y[0]
 
                 setattr(
                     self,
@@ -1073,7 +1086,8 @@ class SWIFTSnapshotMetadata(SWIFTMetadata):
             str
                 The decoded string value.
             """
-            return self.code[param].decode("utf-8")
+            val = self.code[param]
+            return val.decode("utf-8") if hasattr(val, "decode") else str(val)
 
         output = (
             f"{format_string('Code')} ({format_string('Git Branch')})\n"
@@ -1113,7 +1127,8 @@ class SWIFTSnapshotMetadata(SWIFTMetadata):
             str
                 The decoded string value.
             """
-            return self.code[param].decode("utf-8")
+            val = self.code[param]
+            return val.decode("utf-8") if hasattr(val, "decode") else str(val)
 
         output = (
             f"{format_string('Compiler Name')} ({format_string('Compiler Version')})\n"
@@ -1153,7 +1168,8 @@ class SWIFTSnapshotMetadata(SWIFTMetadata):
             str
                 The decoded string value.
             """
-            return self.code[f"{param} library version"].decode("utf-8")
+            val = self.code[f"{param} library version"]
+            return val.decode("utf-8") if hasattr(val, "decode") else str(val)
 
         output = (
             f"FFTW v{format_string('FFTW')}\n"
@@ -1227,7 +1243,8 @@ class SWIFTSnapshotMetadata(SWIFTMetadata):
             str
                 The decoded string value.
             """
-            return self.hydro_scheme[param].decode("utf-8")
+            val = self.hydro_scheme[param]
+            return val.decode("utf-8") if hasattr(val, "decode") else str(val)
 
         output = (
             f"{format_string('Scheme')}\n"
@@ -1288,7 +1305,8 @@ class SWIFTSnapshotMetadata(SWIFTMetadata):
             str
                 The decoded string value.
             """
-            return self.hydro_scheme[param].decode("utf-8")
+            val = self.hydro_scheme[param]
+            return val.decode("utf-8") if hasattr(val, "decode") else str(val)
 
         output = (
             f"{format_string('Viscosity Model')}\n"
@@ -1357,7 +1375,8 @@ class SWIFTSnapshotMetadata(SWIFTMetadata):
         # Partial snapshots have num_files_per_snapshot set to 1. Virtual snapshots
         # collating multiple sub-snapshots together have num_files_per_snapshot = 1.
 
-        return self.num_files_per_snapshot > 1
+        num_files = getattr(self, "num_files_per_snapshot", 1)
+        return bool(np.asarray(num_files).item() > 1)
 
     @staticmethod
     def get_nice_name(group: str) -> str:
@@ -1408,11 +1427,8 @@ class SWIFTLineOfSightMetadata(SWIFTSnapshotMetadata):
         list[str]
             List of LOS groups.
         """
-        if self._handle:
-            keys = self.handle.keys()
-        else:
-            with h5py.File(self.filename, "r") as handle:
-                keys = list(handle.keys())
+        with self.open_file() as handle:
+            keys = list(handle.keys())
 
         return sorted([group for group in keys if group.startswith("LOS_")])
 

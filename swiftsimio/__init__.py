@@ -80,7 +80,7 @@ def validate_file(filename: str) -> bool:
 
     Raises
     ------
-    KeyError
+    IOError
         If the file is not a SWIFT data file.
     """
     try:
