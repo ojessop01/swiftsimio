@@ -7,6 +7,7 @@ Numba does not use classes, unfortunately.
 import numpy as np
 
 from h5py._hl.dataset import Dataset
+from h5py import h5s, h5t
 
 from .optional_packages import jit, prange, NUM_THREADS
 from ._ordered_slices import OrderedSlices
@@ -481,6 +482,86 @@ def read_ranges_from_hdfstream(
     return output
 
 
+def read_ranges_from_file_union(
+    handle: Dataset,
+    ranges: np.ndarray,
+    output_shape: tuple,
+    output_type: type = np.float64,
+    columns: slice = np.s_[:],
+) -> np.ndarray:
+    """Read sorted disjoint index ranges in a single HDF5 union-hyperslab H5Dread."""
+    output = np.empty(output_shape, dtype=output_type)
+    if len(ranges) == 0:
+        return output
+
+    valid = ranges[ranges[:, 1] > ranges[:, 0]]
+    if len(valid) == 0:
+        return output
+    if len(valid) > 1 and not np.all(valid[:-1, 1] <= valid[1:, 0]):
+        return read_ranges_from_file_unchunked(
+            handle, ranges, output_shape, output_type, columns
+        )
+
+    if len(valid) > 1:
+        keep = np.empty(len(valid), dtype=bool)
+        keep[0] = True
+        keep[1:] = valid[1:, 0] != valid[:-1, 1]
+        starts = valid[keep, 0]
+        ends = np.empty_like(starts)
+        ends[:-1] = valid[np.nonzero(keep)[0][1:] - 1, 1]
+        ends[-1] = valid[-1, 1]
+    else:
+        starts = valid[:, 0]
+        ends = valid[:, 1]
+
+    fspace = handle.id.get_space()
+    fspace.select_none()
+    if handle.ndim == 1:
+        for i in range(len(starts)):
+            op = h5s.SELECT_SET if i == 0 else h5s.SELECT_OR
+            fspace.select_hyperslab(
+                (int(starts[i]),), (int(ends[i] - starts[i]),), op=op
+            )
+    elif handle.ndim == 2:
+        ncols = handle.shape[1]
+        if isinstance(columns, (int, np.integer)):
+            col_start = int(columns) if columns >= 0 else ncols + int(columns)
+            col_count = 1
+            col_step = 1
+        elif isinstance(columns, slice):
+            col_start, col_stop, col_step = columns.indices(ncols)
+            col_count = max(0, (col_stop - col_start + (col_step - 1 if col_step > 0 else col_step + 1)) // col_step)
+        else:
+            return read_ranges_from_file_unchunked(
+                handle, ranges, output_shape, output_type, columns
+            )
+        if col_count == 0:
+            return output
+        if col_step < 0:
+            return read_ranges_from_file_unchunked(
+                handle, ranges, output_shape, output_type, columns
+            )
+        stride = (1, col_step) if col_step != 1 else None
+        for i in range(len(starts)):
+            op = h5s.SELECT_SET if i == 0 else h5s.SELECT_OR
+            fspace.select_hyperslab(
+                (int(starts[i]), col_start),
+                (int(ends[i] - starts[i]), col_count),
+                stride=stride,
+                op=op,
+            )
+    else:
+        return read_ranges_from_file_unchunked(
+            handle, ranges, output_shape, output_type, columns
+        )
+
+    mspace = h5s.create_simple(output.shape)
+    mtype = h5t.py_create(output.dtype)
+    handle.id.read(mspace, fspace, output, mtype)
+    to_native_byteorder_inplace(output)
+    return output
+
+
 def read_ranges_from_file(
     handle: Dataset,
     ranges: np.ndarray,
@@ -522,21 +603,22 @@ def read_ranges_from_file(
     read_ranges_from_file_unchunked
         Reads data ranges for unchunked hdf5 file.
     """
-    # It was found that the range size for which read_ranges_from_file_chunked was
-    # faster than unchunked was approximately 5e5. For ranges larger than this the
-    # overheads associated with read_ranges_from_file_chunked caused slightly worse
-    # performance than read_ranges_from_file_unchunked
+    if hasattr(handle, "request_slices"):
+        return read_ranges_from_hdfstream(
+            handle, ranges, output_shape, output_type, columns
+        )
+    if isinstance(handle, Dataset):
+        return read_ranges_from_file_union(
+            handle, ranges, output_shape, output_type, columns
+        )
     cross_over_range_size = 5e5
-
     average_range_size = np.diff(ranges).mean()
     read_ranges = (
         read_ranges_from_file_chunked
         if handle.chunks is not None and average_range_size < cross_over_range_size
         else read_ranges_from_file_unchunked
     )
-    return (
-        read_ranges_from_hdfstream if hasattr(handle, "request_slices") else read_ranges
-    )(handle, ranges, output_shape, output_type, columns)
+    return read_ranges(handle, ranges, output_shape, output_type, columns)
 
 
 def list_of_strings_to_arrays(lines: list[str]) -> np.array:
