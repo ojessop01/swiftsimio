@@ -935,7 +935,7 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
         (hasattr(arg, "compression"), getattr(arg, "compression", None)) for arg in args
     ]
     kw_cms = {
-        k: (hasattr(kwarg, "comoving"), getattr(kwarg, "comoving", None))
+        k: (isinstance(kwarg, objects.cosmo_array), getattr(kwarg, "comoving", None))
         for k, kwarg in kwargs.items()
     }
     kw_cfs = {k: getattr(kwarg, "cosmo_factor", None) for k, kwarg in kwargs.items()}
@@ -965,9 +965,16 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
     else:
         # mix of comoving and physical inputs
         if _default_cm:
-            for arg, cm in zip(args, cms):
+            for arg, cm in zip(
+                (*args, *kwargs.values()),
+                (*cms, *kw_cms.values()),
+            ):
                 # None is not the same as False here:
-                if getattr(arg, "valid_transform", None) is False:
+                if (
+                    cm[0]
+                    and cm[1] is False
+                    and getattr(arg, "valid_transform", None) is False
+                ):
                     _default_cm = False
                     break
         if _default_cm:
@@ -982,18 +989,19 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
             ret_cm = True
         else:
             args = tuple(
-                arg.to_physical() if cm[0] and not cm[1] else arg
+                arg.to_physical() if cm[0] and cm[1] else arg
                 for arg, cm in zip(args, cms)
             )
             kwargs = {
-                k: kwarg.to_physical() if kw_cms[k][0] and not kw_cms[k][1] else kwarg
+                k: kwarg.to_physical() if kw_cms[k][0] and kw_cms[k][1] else kwarg
                 for k, kwarg in kwargs.items()
             }
             ret_cm = False
     ret_vt = all(vts + list(kw_vts.values()))  # if any False, then False
-    if len(set(comps + list(kw_comps.values()))) == 1:
+    all_comps = [c[1] for c in comps + list(kw_comps.values()) if c[0]]
+    if len(set(all_comps)) == 1:
         # all compressions identical, preserve it
-        ret_comp = (comps + list(kw_comps.values()))[0]
+        ret_comp = all_comps[0]
     else:
         # mixed compressions, strip it off
         ret_comp = None
