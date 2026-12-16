@@ -2066,3 +2066,106 @@ class TestVisualisationMask:
             )
             assert np.allclose(masked_img, ref_img)
             assert np.any(masked_img > 0.0)
+
+
+class TestVolumeRenderAndPowerSpectrumEdgeCases:
+    """Regression tests for volume render image helpers and power spectra."""
+
+    def test_render_voxels_to_array_non_square(self):
+        """Non-square input gives a transposed image without writing out of bounds."""
+        from swiftsimio.visualisation.volume_render import render_voxels_to_array
+
+        data = np.zeros((4, 6, 2))
+        data[1, 2, :] = 1.0
+        out = render_voxels_to_array(data, 1.0, 1.0)
+        assert out.shape == (6, 4)
+        assert out[2, 1] == out.max()
+
+    def test_visualise_render_widths_norm_and_return_type(self):
+        """Scalar int widths work, norms are not shared, bad return_type raises."""
+        pytest.importorskip("matplotlib")
+        import matplotlib.pyplot as plt
+        from swiftsimio.visualisation.volume_render import visualise_render
+
+        render = np.random.rand(4, 6, 3)
+        images, norms = visualise_render(
+            render, [0.2, 0.8], 1, return_type="all", norm=plt.Normalize()
+        )
+        assert len(images) == 2
+        assert images[0].shape == (4, 6, 3)
+        assert norms[0] is not norms[1]
+        with pytest.raises(ValueError, match="return_type"):
+            visualise_render(render, [0.5], 1.0, return_type="bad")
+
+    def test_deposit_wraps_negative_epsilon(self):
+        """A particle at x=-1e-17 is deposited inside the grid, conserving mass."""
+        res = 8
+        out = deposit(
+            np.array([-1e-17]),
+            np.array([0.5]),
+            np.array([0.5]),
+            np.array([1.0], dtype=np.float32),
+            res,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        )
+        assert np.isclose(out.sum(), res**3)
+
+    def test_render_to_deposit_physical_coordinates(
+        self, cosmological_volume_only_single_local
+    ):
+        """Physical and comoving coordinates give consistent physical densities."""
+        data = load(cosmological_volume_only_single_local)
+        comoving = render_to_deposit(
+            data.dark_matter, 16, project="masses", folding=0, parallel=False
+        )
+        data.dark_matter.coordinates.convert_to_physical()
+        physical = render_to_deposit(
+            data.dark_matter, 16, project="masses", folding=0, parallel=False
+        )
+        assert physical.comoving is False
+        assert np.allclose(
+            physical.to_physical_value(comoving.units),
+            comoving.to_physical_value(comoving.units),
+            rtol=1e-4,
+        )
+
+    def test_power_spectrum_cosmo_factor(self, cosmological_volume_only_single_local):
+        """P(k) has volume units and scales as a**3."""
+        data = load(cosmological_volume_only_single_local)
+        folds = {
+            f: render_to_deposit(
+                data.dark_matter, 16, project="masses", folding=f, parallel=False
+            )
+            for f in (0, 2)
+        }
+        k_range = (
+            cosmo_quantity(
+                1e-2,
+                unyt.Mpc**-1,
+                comoving=True,
+                scale_factor=data.metadata.scale_factor,
+                scale_exponent=-1,
+            ),
+            cosmo_quantity(
+                1e2,
+                unyt.Mpc**-1,
+                comoving=True,
+                scale_factor=data.metadata.scale_factor,
+                scale_exponent=-1,
+            ),
+        )
+        _, _, ps, _ = folded_depositions_to_power_spectrum(
+            depositions=folds,
+            boxsize=data.metadata.boxsize,
+            number_of_wavenumber_bins=8,
+            wavenumber_range=k_range,
+            cutoff_above_wavenumber_fraction=0.5,
+            minimal_sample_modes=10**12,  # no bins of the first fold pass this
+        )
+        assert ps.units.dimensions == unyt.dimensions.length**3
+        assert np.isclose(
+            ps.cosmo_factor.a_factor, data.metadata.scale_factor**3, rtol=1e-6
+        )

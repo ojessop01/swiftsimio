@@ -4,6 +4,7 @@ Basic volume render for SPH data.
 This takes the 3D positions of the particles and projects them onto a grid.
 """
 
+from copy import copy
 from typing import Any, Literal
 import numpy as np
 from swiftsimio import SWIFTDataset, cosmo_array
@@ -276,7 +277,8 @@ def render_voxels_to_array(data: np.array, center: float, width: float) -> np.ar
     np.ndarray
         The 2D image array.
     """
-    output = np.zeros((data.shape[0], data.shape[1]))
+    # the output is transposed with respect to the first two axes of the input
+    output = np.zeros((data.shape[1], data.shape[0]))
 
     for i in range(data.shape[0]):
         for j in range(data.shape[1]):
@@ -340,13 +342,19 @@ def visualise_render(
     list[plt.Normalize]
         The normalisations used for the rendering functions.
     """
-    if isinstance(widths, float):
+    if np.ndim(widths) == 0:
         widths = [widths] * len(centers)
+
+    if return_type not in ("all", "lighten", "add"):
+        raise ValueError(
+            f"return_type must be one of 'all', 'lighten' or 'add', not {return_type}."
+        )
 
     if norm is None:
         norm = [plt.Normalize() for _ in centers]
     elif not isinstance(norm, list):
-        norm = [norm] * len(centers)
+        # copy so that autoscaling for one center doesn't fix the limits for all
+        norm = [copy(norm) for _ in centers]
 
     colors = plt.get_cmap(cmap)(np.linspace(0, 1, len(centers)))[:, :3]
 
@@ -402,7 +410,7 @@ def visualise_render_options(
     """
     fig, ax = plt.subplots()
 
-    if isinstance(widths, float):
+    if np.ndim(widths) == 0:
         widths = [widths] * len(centers)
 
     colors = plt.get_cmap(cmap)(np.linspace(0, 1, len(centers)))[:, :3]
