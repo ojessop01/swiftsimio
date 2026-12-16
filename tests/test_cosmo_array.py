@@ -1695,3 +1695,100 @@ class TestArrayCreation:
         assert cosmo_out.cosmo_factor == cosmo_in.cosmo_factor
         assert cosmo_out.valid_transform == cosmo_in.valid_transform
         assert cosmo_out.compression == cosmo_in.compression
+
+
+def test_init_from_existing_cosmo_array_no_mutation_and_kwargs():
+    """Constructing from a cosmo_array must not mutate input and should honor kwargs."""
+    x = cosmo_array(
+        [2.0, 4.0],
+        u.Mpc,
+        comoving=True,
+        scale_factor=0.5,
+        scale_exponent=1,
+        name="pos",
+    )
+    y = cosmo_array(x, comoving=False)
+    assert x.comoving is True
+    assert np.allclose(x.to_value(u.Mpc), [2.0, 4.0])
+    assert y.comoving is False
+    assert np.allclose(y.to_value(u.Mpc), [1.0, 2.0])
+
+    z = cosmo_array(x, units=u.kpc, dtype=np.float32, name="renamed")
+    assert z.units == u.kpc
+    assert z.dtype == np.float32
+    assert z.name == "renamed"
+
+
+def test_convert_to_and_atomic_conversion_validation():
+    """convert_to converts units with comoving=None; failed conversions do not mutate."""
+    x = cosmo_array(
+        [1.0, 2.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+    )
+    x.convert_to(u.kpc)
+    assert x.units == u.kpc
+    assert np.allclose(x.to_value(u.kpc), [1000.0, 2000.0])
+
+    p = cosmo_array(
+        [1.0, 2.0],
+        u.Mpc,
+        comoving=False,
+        valid_transform=False,
+        scale_factor=0.5,
+        scale_exponent=1,
+    )
+    with pytest.raises(InvalidConversionError):
+        p.convert_to_comoving(u.kpc)
+    assert p.units == u.Mpc
+    assert np.allclose(p.to_value(u.Mpc), [1.0, 2.0])
+
+    none_cm = cosmo_array(
+        [1.0], u.Mpc, comoving=None, scale_factor=0.5, scale_exponent=1
+    )
+    assert none_cm.compatible_with_physical() is False
+    assert none_cm.compatible_with_comoving() is False
+
+
+def test_cosmo_quantity_bypass_validation_and_partial_cf_kwargs():
+    """bypass_validation returns early; partial duplicate cf kwargs raise ValueError."""
+    q = cosmo_quantity(
+        1.0,
+        u.Mpc,
+        comoving=True,
+        cosmo_factor=cosmo_factor.create(0.5, 1),
+        bypass_validation=True,
+    )
+    assert isinstance(q, cosmo_quantity)
+
+    with pytest.raises(ValueError, match="Provide values for both"):
+        cosmo_array(
+            [1.0],
+            u.Mpc,
+            comoving=True,
+            cosmo_factor=cosmo_factor.create(0.5, 1),
+            scale_factor=0.5,
+        )
+
+
+def test_inplace_mul_and_truediv():
+    """__imul__ and __itruediv__ modify the underlying array buffer in-place."""
+    arr = cosmo_array(
+        [2.0, 4.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+    )
+    view = arr[:]
+    view *= 3.0
+    assert np.allclose(arr.to_value(u.Mpc), [6.0, 12.0])
+    view /= 2.0
+    assert np.allclose(arr.to_value(u.Mpc), [3.0, 6.0])
+
+
+def test_from_astropy_valid_transform():
+    """from_astropy sets valid_transform (not valid_trasform) and validates."""
+    au = pytest.importorskip("astropy.units")
+    ca_arr = cosmo_array.from_astropy(
+        [1.0, 2.0] * au.kpc, comoving=False, valid_transform=False
+    )
+    assert ca_arr.valid_transform is False
+    assert not hasattr(ca_arr, "valid_trasform")
+    ca_none = cosmo_array.from_astropy([1.0, 2.0] * au.kpc)
+    assert ca_none.comoving is None
+    assert ca_none.valid_transform is False
