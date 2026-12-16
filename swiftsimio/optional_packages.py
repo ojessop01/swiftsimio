@@ -102,6 +102,8 @@ except (ImportError, ModuleNotFoundError):
             out : Callable
                 The wrapper function (a trivial wrapper).
             """
+            if len(args) == 1 and callable(args[0]) and not kwargs:
+                return args[0]
             return lambda func: func
 
         prange = range
@@ -161,6 +163,8 @@ if not CUDA_AVAILABLE:
         out : Callable
             The wrapper function (a trivial wrapper).
         """
+        if len(args) == 1 and callable(args[0]) and not kwargs:
+            return args[0]
         return lambda func: func
 
     # For additional CUDA API access

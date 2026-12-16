@@ -161,3 +161,55 @@ def test_file_handle_shared_when_masked(cosmological_volume_only_single):
     assert data.units._handle is data.metadata._handle
     assert data.metadata.units._handle is data.metadata._handle
     assert data.gas.metadata._handle is data.metadata._handle
+
+
+def test_swiftsnap_cli(cosmological_volume_only_single_local, monkeypatch, capsys):
+    """Check swiftsnap CLI formats scale_factor cleanly for both -a and default modes."""
+    import sys
+    import pytest
+    from swiftsimio.swiftsnap import swiftsnap
+
+    monkeypatch.setattr(
+        sys, "argv", ["swiftsnap", "-a", str(cosmological_volume_only_single_local)]
+    )
+    with pytest.raises(SystemExit) as exc:
+        swiftsnap()
+    assert exc.value.code == 0
+    assert capsys.readouterr().out.strip() != ""
+
+    monkeypatch.setattr(
+        sys, "argv", ["swiftsnap", str(cosmological_volume_only_single_local)]
+    )
+    swiftsnap()
+    out = capsys.readouterr().out
+    assert "Simulation state:" in out
+
+
+def test_statistics_file_empty_and_whitespace_header(tmp_path):
+    """SWIFTStatisticsFile handles comment-only files and leading header whitespace."""
+    from swiftsimio.statistics import SWIFTStatisticsFile
+
+    empty = tmp_path / "empty.txt"
+    empty.write_text("# comment only\n")
+    sf_empty = SWIFTStatisticsFile(str(empty))
+    assert sf_empty.raw_lines == []
+
+    stats = tmp_path / "stats.txt"
+    stats.write_text(
+        "# (0) Step\n# Unit = dimensionless\n"
+        "# (1) Time\n# Unit = 1.0 Myr\n"
+        "# Step   Time  \n"
+        "0   1.0\n"
+    )
+    sf = SWIFTStatisticsFile(str(stats))
+    assert sf.header_snake_case_names == ["step", "time"]
+    assert hasattr(sf, "step")
+    assert hasattr(sf, "time")
+
+
+def test_partial_snapshot_returns_python_bool(cosmological_volume_only_single_local):
+    """SWIFTSnapshotMetadata.partial_snapshot returns a plain Python bool."""
+    from swiftsimio import load
+
+    data = load(cosmological_volume_only_single_local)
+    assert type(data.metadata.partial_snapshot) is bool
