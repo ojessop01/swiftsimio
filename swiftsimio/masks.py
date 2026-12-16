@@ -12,7 +12,7 @@ from swiftsimio.metadata.field.attr_reader import (
 )
 from swiftsimio.metadata.objects import SWIFTMetadata
 from swiftsimio.objects import InvalidSnapshot, cosmo_array, cosmo_quantity
-from swiftsimio.accelerated import ranges_from_array
+from swiftsimio.accelerated import ranges_from_array, read_ranges_from_file
 from swiftsimio._handle_provider import HandleProvider
 
 from typing import Callable, Sequence
@@ -513,9 +513,10 @@ class SWIFTMask(HandleProvider):
         constrain_spatial
             Method to generate spatially constrained cell mask.
         """
+        data_name = self.group_mapping[group_name]
+        pre_ranges = getattr(self, data_name) if self.range_mask else None
         self.convert_masks_to_bool()  # no-op if already bool
 
-        data_name = self.group_mapping[group_name]
         current_mask = getattr(self, data_name)
         group_metadata = getattr(self.metadata, f"{group_name}_properties")
         handle_dict = {
@@ -526,20 +527,38 @@ class SWIFTMask(HandleProvider):
         # Load in the relevant data.
         h5file: h5py.File
         with self.metadata.open_file() as h5file:
-            field_attributes = h5file[handle].attrs
+            dset = h5file[handle]
+            field_attributes = dset.attrs
             unit = _load_field_units(field_attributes, self.metadata.units)
             physical = _load_field_physical(field_attributes)
             cf = _load_field_cosmo_factor(field_attributes, self.metadata)
 
             if isinstance(h5file, (h5py.File, h5py.Group)):
-                # When reading from a local HDF5 file this is faster than
-                # just using the boolean indexing because h5py has slow
-                # indexing routines.
-                data = np.take(h5file[handle], np.where(current_mask)[0], axis=0)
+                # Read only the currently selected particle ranges rather than
+                # loading the entire dataset via np.take(dset, ...).
+                if pre_ranges is not None:
+                    ranges = pre_ranges
+                    n_selected = int(np.sum(ranges[:, 1] - ranges[:, 0])) if len(ranges) else 0
+                else:
+                    indices = np.where(current_mask)[0]
+                    n_selected = len(indices)
+                    ranges = ranges_from_array(indices) if n_selected > 0 else np.empty((0, 2), dtype=np.int64)
+                if n_selected == 0:
+                    data = np.empty((0,) + dset.shape[1:], dtype=dset.dtype)
+                elif n_selected == dset.shape[0]:
+                    data = dset[...]
+                else:
+                    output_shape = (n_selected,) + dset.shape[1:]
+                    data = read_ranges_from_file(
+                        dset,
+                        ranges,
+                        output_shape=output_shape,
+                        output_type=dset.dtype,
+                    )
             else:
                 # Otherwise, assume we can just index the dataset. This
                 # generates a single http request for remote datasets.
-                data = h5file[handle][current_mask, ...]
+                data = dset[current_mask, ...]
 
         # Wrap result in a cosmo_array
         data = cosmo_array(
