@@ -71,14 +71,12 @@ from unyt._array_functions import (
     logspace as unyt_logspace,
     geomspace as unyt_geomspace,
     copyto as unyt_copyto,
-    prod as unyt_prod,
     var as unyt_var,
     trace as unyt_trace,
     percentile as unyt_percentile,
     quantile as unyt_quantile,
     nanpercentile as unyt_nanpercentile,
     nanquantile as unyt_nanquantile,
-    linalg_det as unyt_linalg_det,
     diff as unyt_diff,
     ediff1d as unyt_ediff1d,
     ptp as unyt_ptp,
@@ -106,7 +104,6 @@ from unyt._array_functions import (
     where as unyt_where,
     triu as unyt_triu,
     tril as unyt_tril,
-    einsum as unyt_einsum,
     convolve as unyt_convolve,
     correlate as unyt_correlate,
     tensordot as unyt_tensordot,
@@ -698,6 +695,43 @@ def _passthrough_cosmo_factor(
         raise ValueError(f"Arguments have cosmo_factors that differ: {cf} and {cf2}.")
     else:
         return cf
+
+
+def _copysign_cosmo_factor(
+    cf: "objects.cosmo_factor", cf2: "objects.cosmo_factor | None" = None, **kwargs: Any
+) -> "objects.cosmo_factor":
+    """
+    Keep the :class:`~swiftsimio.objects.cosmo_factor` of the first argument.
+
+    The second argument of ``copysign`` only contributes its sign, so its
+    :class:`~swiftsimio.objects.cosmo_factor` may scale differently with the scale
+    factor than the first. The scale factors themselves must still match.
+
+    Parameters
+    ----------
+    cf : swiftsimio.objects.cosmo_factor
+        :class:`~swiftsimio.objects.cosmo_factor` of the first argument.
+
+    cf2 : swiftsimio.objects.cosmo_factor
+        :class:`~swiftsimio.objects.cosmo_factor` of the second argument.
+
+    **kwargs : Any
+        Arbitrary kwargs.
+
+    Returns
+    -------
+    ~swiftsimio.objects.cosmo_factor
+        The :class:`~swiftsimio.objects.cosmo_factor` of the first argument.
+
+    Raises
+    ------
+    ValueError
+        If both arguments have a :class:`~swiftsimio.objects.cosmo_factor` and their
+        scale factors differ.
+    """
+    if (cf is not None) and (cf2 is not None) and cf.scale_factor != cf2.scale_factor:
+        raise ValueError(f"Arguments have cosmo_factors that differ: {cf} and {cf2}.")
+    return cf
 
 
 def _return_without_cosmo_factor(
@@ -1417,9 +1451,21 @@ implements(np.linalg.tensorinv)(
 implements(np.linalg.pinv)(
     _default_unary_wrapper(unyt_linalg_pinv, _reciprocal_cosmo_factor)
 )
-implements(np.linalg.svd)(
-    _default_unary_wrapper(unyt_linalg_svd, _preserve_cosmo_factor)
-)
+
+
+@implements(np.linalg.svd)
+def linalg_svd(a, *args, **kwargs):  # noqa: ANN001,ANN002,ANN003,ANN202 numpydoc ignore=GL08
+    helper_result = _prepare_array_func_args(a, *args, **kwargs)
+    ret_cf = _preserve_cosmo_factor(helper_result["cfs"][0])
+    res = unyt_linalg_svd(*helper_result["args"], **helper_result["kwargs"])
+    if isinstance(res, tuple):
+        # only the singular values carry units, U and Vh are dimensionless
+        items = [
+            _return_helper(r, helper_result, ret_cf) if isinstance(r, unyt_array) else r
+            for r in res
+        ]
+        return type(res)(*items) if hasattr(res, "_fields") else tuple(items)
+    return _return_helper(res, helper_result, ret_cf)
 
 
 @implements(np.histogram)
@@ -1519,8 +1565,10 @@ def histogram2d(  # noqa: ANN202
             yrange=yrange,
             weights=weights,
         )
-        ret_cf_x = _preserve_cosmo_factor(helper_result_x["cfs"][0])
-        ret_cf_y = _preserve_cosmo_factor(helper_result_y["cfs"][0])
+        ret_cf_x = _preserve_cosmo_factor(helper_result["cfs"][0])
+        ret_cf_y = _preserve_cosmo_factor(helper_result["cfs"][1])
+        # bins are computed from the jointly coerced x and y
+        helper_result_x = helper_result_y = helper_result
         if (helper_result["kwargs"]["xrange"] is None) and (
             helper_result["kwargs"]["yrange"] is None
         ):
@@ -1621,7 +1669,9 @@ def histogramdd(  # noqa: ANN202
         helper_result = _prepare_array_func_args(
             *sample, bins=bins, range=range, weights=weights
         )
-        ret_cfs = D * [_preserve_cosmo_factor(helper_result["cfs"][0])]
+        ret_cfs = [_preserve_cosmo_factor(cf) for cf in helper_result["cfs"]]
+        # bins are computed from the jointly coerced sample
+        helper_results = D * [helper_result]
         counts, bins = unyt_histogramdd(
             helper_result["args"],
             bins=helper_result["kwargs"]["bins"],
@@ -1773,35 +1823,23 @@ def block(arrays):  # noqa: ANN001,ANN202 numpydoc ignore=GL08
     return _return_helper(res, helper_result_block, ret_cf)
 
 
-implements(np.fft.fft)(_default_unary_wrapper(unyt_fft_fft, _reciprocal_cosmo_factor))
-implements(np.fft.fft2)(_default_unary_wrapper(unyt_fft_fft2, _reciprocal_cosmo_factor))
-implements(np.fft.fftn)(_default_unary_wrapper(unyt_fft_fftn, _reciprocal_cosmo_factor))
-implements(np.fft.hfft)(_default_unary_wrapper(unyt_fft_hfft, _reciprocal_cosmo_factor))
-implements(np.fft.rfft)(_default_unary_wrapper(unyt_fft_rfft, _reciprocal_cosmo_factor))
-implements(np.fft.rfft2)(
-    _default_unary_wrapper(unyt_fft_rfft2, _reciprocal_cosmo_factor)
-)
-implements(np.fft.rfftn)(
-    _default_unary_wrapper(unyt_fft_rfftn, _reciprocal_cosmo_factor)
-)
-implements(np.fft.ifft)(_default_unary_wrapper(unyt_fft_ifft, _reciprocal_cosmo_factor))
-implements(np.fft.ifft2)(
-    _default_unary_wrapper(unyt_fft_ifft2, _reciprocal_cosmo_factor)
-)
-implements(np.fft.ifftn)(
-    _default_unary_wrapper(unyt_fft_ifftn, _reciprocal_cosmo_factor)
-)
-implements(np.fft.ihfft)(
-    _default_unary_wrapper(unyt_fft_ihfft, _reciprocal_cosmo_factor)
-)
-implements(np.fft.irfft)(
-    _default_unary_wrapper(unyt_fft_irfft, _reciprocal_cosmo_factor)
-)
+implements(np.fft.fft)(_default_unary_wrapper(unyt_fft_fft, _preserve_cosmo_factor))
+implements(np.fft.fft2)(_default_unary_wrapper(unyt_fft_fft2, _preserve_cosmo_factor))
+implements(np.fft.fftn)(_default_unary_wrapper(unyt_fft_fftn, _preserve_cosmo_factor))
+implements(np.fft.hfft)(_default_unary_wrapper(unyt_fft_hfft, _preserve_cosmo_factor))
+implements(np.fft.rfft)(_default_unary_wrapper(unyt_fft_rfft, _preserve_cosmo_factor))
+implements(np.fft.rfft2)(_default_unary_wrapper(unyt_fft_rfft2, _preserve_cosmo_factor))
+implements(np.fft.rfftn)(_default_unary_wrapper(unyt_fft_rfftn, _preserve_cosmo_factor))
+implements(np.fft.ifft)(_default_unary_wrapper(unyt_fft_ifft, _preserve_cosmo_factor))
+implements(np.fft.ifft2)(_default_unary_wrapper(unyt_fft_ifft2, _preserve_cosmo_factor))
+implements(np.fft.ifftn)(_default_unary_wrapper(unyt_fft_ifftn, _preserve_cosmo_factor))
+implements(np.fft.ihfft)(_default_unary_wrapper(unyt_fft_ihfft, _preserve_cosmo_factor))
+implements(np.fft.irfft)(_default_unary_wrapper(unyt_fft_irfft, _preserve_cosmo_factor))
 implements(np.fft.irfft2)(
-    _default_unary_wrapper(unyt_fft_irfft2, _reciprocal_cosmo_factor)
+    _default_unary_wrapper(unyt_fft_irfft2, _preserve_cosmo_factor)
 )
 implements(np.fft.irfftn)(
-    _default_unary_wrapper(unyt_fft_irfftn, _reciprocal_cosmo_factor)
+    _default_unary_wrapper(unyt_fft_irfftn, _preserve_cosmo_factor)
 )
 implements(np.fft.fftshift)(
     _default_unary_wrapper(unyt_fft_fftshift, _preserve_cosmo_factor)
@@ -1912,14 +1950,28 @@ def prod(  # noqa: ANN202
         initial=initial,
         where=where,
     )
-    res = unyt_prod(*helper_result["args"], **helper_result["kwargs"])
-    ret_cf = _power_cosmo_factor(
-        helper_result["cfs"][0], None, power=a.size // res.size
+    # number of elements multiplied together for each output element
+    if axis is None:
+        power = a.size
+    else:
+        axes = np.atleast_1d(axis)
+        power = int(np.prod([a.shape[ax] for ax in axes]))
+    kwargs = {k: v for k, v in helper_result["kwargs"].items() if k != "out"}
+    out_view = np.asarray(out) if out is not None else None
+    res = np.prod._implementation(
+        np.asarray(helper_result["args"][0]), out=out_view, **kwargs
     )
+    units = getattr(a, "units", unyt.dimensionless) ** power
+    if getattr(out, "units", None) is not None:
+        out.units = units
+    res = (unyt_quantity if np.ndim(res) == 0 else unyt_array)(
+        res, units, bypass_validation=True
+    )
+    ret_cf = _power_cosmo_factor(helper_result["cfs"][0], None, power=power)
     return _return_helper(res, helper_result, ret_cf, out=out)
 
 
-implements(np.var)(_default_unary_wrapper(unyt_var, _preserve_cosmo_factor))
+implements(np.var)(_default_unary_wrapper(unyt_var, _square_cosmo_factor))
 implements(np.trace)(_default_unary_wrapper(unyt_trace, _preserve_cosmo_factor))
 implements(np.percentile)(
     _default_unary_wrapper(unyt_percentile, _preserve_cosmo_factor)
@@ -1936,8 +1988,13 @@ implements(np.nanquantile)(
 @implements(np.linalg.det)
 def linalg_det(a):  # noqa: ANN001,ANN202 numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(a)
-    ret_cf = _power_cosmo_factor(helper_result["cfs"][0], None, power=a.shape[0])
-    res = unyt_linalg_det(*helper_result["args"], **helper_result["kwargs"])
+    # determinant is taken over the last two (square) axes
+    power = a.shape[-1]
+    ret_cf = _power_cosmo_factor(helper_result["cfs"][0], None, power=power)
+    res = np.linalg.det._implementation(np.asarray(helper_result["args"][0]))
+    res = (unyt_quantity if np.ndim(res) == 0 else unyt_array)(
+        res, a.units**power, bypass_validation=True
+    )
     return _return_helper(res, helper_result, ret_cf)
 
 
@@ -2275,11 +2332,23 @@ def einsum(  # noqa: ANN202
         optimize=optimize,
     )
     helper_result_operands = _prepare_array_func_args(*operands)
-    ret_cf = _preserve_cosmo_factor(*helper_result_operands["cfs"])
-    res = unyt_einsum(
+    # every term in an einsum is a product of one element from each operand
+    ret_cf = _multiply_cosmo_factor(*helper_result_operands["cfs"])
+    ret_units = reduce(
+        lambda u1, u2: u1 * u2,
+        [getattr(op, "units", unyt.dimensionless) for op in operands],
+    )
+    out_view = np.asarray(out) if out is not None else None
+    res = np.einsum._implementation(
         helper_result["args"][0],
-        *helper_result_operands["args"],
-        **helper_result["kwargs"],
+        *[np.asarray(op) for op in helper_result_operands["args"]],
+        out=out_view,
+        **{k: v for k, v in helper_result["kwargs"].items() if k != "out"},
+    )
+    if getattr(out, "units", None) is not None:
+        out.units = ret_units
+    res = (unyt_quantity if res.ndim == 0 else unyt_array)(
+        res, ret_units, bypass_validation=True
     )
     return _return_helper(res, helper_result_operands, ret_cf, out=out)
 

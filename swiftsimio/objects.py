@@ -115,6 +115,7 @@ from ._array_functions import (
     _divide_cosmo_factor,
     _reciprocal_cosmo_factor,
     _passthrough_cosmo_factor,
+    _copysign_cosmo_factor,
     _return_without_cosmo_factor,
     _arctan2_cosmo_factor,
     _comparison_cosmo_factor,
@@ -180,6 +181,7 @@ class InvalidConversionError(Exception):
     def __init__(
         self, message: str = "Could not convert to comoving coordinates."
     ) -> None:
+        super().__init__(message)
         self.message = message
 
     def __str__(self) -> str:
@@ -211,6 +213,7 @@ class InvalidScaleFactor(Exception):
     """
 
     def __init__(self, message: str | None = None, *args: Any) -> None:
+        super().__init__(message, *args)
         self.message = message
 
     def __str__(self) -> str:
@@ -241,6 +244,7 @@ class InvalidSnapshot(Exception):
     """
 
     def __init__(self, message: str | None = None, *args: Any) -> None:
+        super().__init__(message, *args)
         self.message = message
 
     def __str__(self) -> str:
@@ -269,6 +273,7 @@ class InvalidCosmoUnit(Exception):
     """
 
     def __init__(self, message: str | None = None, *args: Any) -> None:
+        super().__init__(message, *args)
         self.message = message
 
     def __str__(self) -> str:
@@ -281,6 +286,41 @@ class InvalidCosmoUnit(Exception):
             The error message.
         """
         return f"{self.__class__}: {self.message}"
+
+
+def _cosmo_factor_exprs_match(
+    expr1: "sympy.Expr | str | None", expr2: "sympy.Expr | str | None"
+) -> bool:
+    """
+    Check whether two scale factor expressions represent the same scaling with ``a``.
+
+    The expressions are evaluated at two sample (positive) values of ``a`` and compared
+    numerically, so that e.g. ``a**1``, ``a**1.0`` and ``(a**2)**0.5`` all match.
+
+    Parameters
+    ----------
+    expr1 : sympy.Expr or str or None
+        The first expression.
+
+    expr2 : sympy.Expr or str or None
+        The second expression.
+
+    Returns
+    -------
+    bool
+        ``True`` if the expressions are equivalent.
+    """
+    if expr1 is None or expr2 is None:
+        return expr1 is None and expr2 is None
+    try:
+        exprs = [sympy.sympify(e) for e in (expr1, expr2)]
+        values = [
+            [complex(e.subs(a, test_a).evalf()) for test_a in (2, 3)] for e in exprs
+        ]
+    except (sympy.SympifyError, TypeError, ValueError):
+        return expr1 == expr2
+    # exponents read from HDF5 may be float32, so match the a_factor tolerance
+    return bool(np.allclose(values[0], values[1], rtol=1e-6, atol=0))
 
 
 class cosmo_factor:
@@ -879,6 +919,8 @@ class cosmo_factor:
         """
         if not isinstance(b, cosmo_factor):
             return NotImplemented
+        if not _cosmo_factor_exprs_match(self.expr, b.expr):
+            return False
         scale_factor_match = self.scale_factor == b.scale_factor
         if self.a_factor is None and b.a_factor is None:
             # guards passing None to isclose
@@ -918,6 +960,8 @@ class cosmo_factor:
         ValueError
             If the object to compare is not a :class:`~swiftsimio.objects.cosmo_factor`.
         """
+        if not isinstance(b, cosmo_factor):
+            return NotImplemented
         return not self.__eq__(b)
 
     def __repr__(self) -> str:
@@ -1137,15 +1181,15 @@ class cosmo_array(unyt_array):
         logical_or: _comparison_cosmo_factor,
         logical_xor: _comparison_cosmo_factor,
         logical_not: _return_without_cosmo_factor,
-        maximum: _passthrough_cosmo_factor,
-        minimum: _passthrough_cosmo_factor,
+        maximum: _preserve_cosmo_factor,
+        minimum: _preserve_cosmo_factor,
         fmax: _preserve_cosmo_factor,
         fmin: _preserve_cosmo_factor,
         isfinite: _return_without_cosmo_factor,
         isinf: _return_without_cosmo_factor,
         isnan: _return_without_cosmo_factor,
         signbit: _return_without_cosmo_factor,
-        copysign: _passthrough_cosmo_factor,
+        copysign: _copysign_cosmo_factor,
         nextafter: _preserve_cosmo_factor,
         modf: _passthrough_cosmo_factor,
         # ldexp: not supported for unyt_array
@@ -1155,9 +1199,9 @@ class cosmo_array(unyt_array):
         trunc: _passthrough_cosmo_factor,
         spacing: _passthrough_cosmo_factor,
         positive: _passthrough_cosmo_factor,
-        divmod_: _passthrough_cosmo_factor,
+        divmod_: _preserve_cosmo_factor,
         isnat: _return_without_cosmo_factor,
-        heaviside: _preserve_cosmo_factor,
+        heaviside: _return_without_cosmo_factor,
         matmul: _multiply_cosmo_factor,
         vecdot: _multiply_cosmo_factor,
     }
@@ -2291,12 +2335,18 @@ class cosmo_array(unyt_array):
         result = _ensure_result_is_cosmo_array_or_quantity(super().__array_ufunc__)(
             ufunc, method, *helper_result["args"], **helper_result["kwargs"]
         )
+        # divmod returns (quotient, remainder), which scale differently
+        ret_cfs = (
+            (_divide_cosmo_factor(*cfs), ret_cf)
+            if ufunc is divmod_ and method == "__call__"
+            else None
+        )
         # if we get a tuple we have multiple return values to deal with
         if isinstance(result, tuple):
-            for r in result:
+            for i, r in enumerate(result):
                 if isinstance(r, cosmo_array):  # also recognizes cosmo_quantity
                     r.comoving = helper_result["comoving"]
-                    r.cosmo_factor = ret_cf
+                    r.cosmo_factor = ret_cfs[i] if ret_cfs is not None else ret_cf
                     r.valid_transform = helper_result["valid_transform"]
                     r.compression = helper_result["compression"]
         elif isinstance(result, cosmo_array):  # also recognizes cosmo_quantity
@@ -2314,10 +2364,10 @@ class cosmo_array(unyt_array):
                     out.valid_transform = helper_result["valid_transform"]
                     out.compression = helper_result["compression"]
             else:
-                for o, r in zip(out, result):
+                for i, (o, r) in enumerate(zip(out, result)):
                     if isinstance(o, cosmo_array):  # also recognizes cosmo_quantity
                         o.comoving = helper_result["comoving"]
-                        o.cosmo_factor = ret_cf
+                        o.cosmo_factor = ret_cfs[i] if ret_cfs is not None else ret_cf
                         o.valid_transform = helper_result["valid_transform"]
                         o.compression = helper_result["compression"]
 
