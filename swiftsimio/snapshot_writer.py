@@ -406,9 +406,10 @@ def generate_setter(
         if dimensions != 1:
             if isinstance(value, cosmo_array):
                 if value.units.dimensions == dimensions:
-                    value.convert_to_base(unit_system)
-                    value.convert_to_comoving()
-                    setattr(self, f"_{name}", value)
+                    converted = np.copy(value, subok=True)
+                    converted.convert_to_base(unit_system)
+                    converted.convert_to_comoving()
+                    setattr(self, f"_{name}", converted)
                 else:
                     raise unyt.exceptions.InvalidUnitEquivalence(
                         f"Convert to {name}", value.units.dimensions, dimensions
@@ -666,7 +667,17 @@ class SWIFTSnapshotWriter(object):
                 "boxsize must be a cosmo_array of length equal to spatial dimensions."
             )
         self.boxsize = np.copy(boxsize, subok=True)
+        if (
+            hasattr(self.boxsize, "cosmo_factor")
+            and self.boxsize.cosmo_factor.scale_factor is not None
+        ):
+            assert self.boxsize.cosmo_factor.scale_factor == scale_factor, (
+                f"The scale factor of boxsize ({self.boxsize.cosmo_factor.scale_factor})"
+                f" does not match the scale factor of the Writer ({scale_factor})."
+            )
         self.boxsize.convert_to_base(self.unit_system)
+        if hasattr(self.boxsize, "convert_to_comoving"):
+            self.boxsize.convert_to_comoving()
 
         self.dimension = dimension
         self.compress = compress
@@ -752,15 +763,18 @@ class SWIFTSnapshotWriter(object):
 
         for number, name in metadata.particle_types.particle_name_underscores.items():
             if name in names_to_write:
-                number_of_particles[_ptype_str_to_int(number)] = getattr(
-                    self, name
-                ).n_part
-                mass_table[_ptype_str_to_int(number)] = getattr(self, name).masses[0]
+                ptype_index = _ptype_str_to_int(number)
+                dataset = getattr(self, name)
+                number_of_particles[ptype_index] = dataset.n_part
+                if dataset.masses.size > 0 and np.all(
+                    dataset.masses == dataset.masses[0]
+                ):
+                    mass_table[ptype_index] = dataset.masses[0]
 
         attrs = {
             "BoxSize": self.boxsize,
             "NumPart_Total": number_of_particles,
-            "NumPart_Total_HighWord": [0] * 6,
+            "NumPart_Total_HighWord": [0] * part_types,
             "Flag_Entropy_ICs": 0,
             "Dimension": np.array([self.dimension]),
             "Scale-factor": [self.scale_factor],
@@ -860,7 +874,7 @@ class SWIFTSnapshotWriter(object):
 
         if generate_ids:
             self._generate_ids(names_to_write)
-        else:
+        elif names_to_write:
             all_ids = np.concatenate(
                 [getattr(self, name).particle_ids for name in names_to_write]
             )

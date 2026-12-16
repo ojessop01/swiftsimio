@@ -541,5 +541,68 @@ def test_mismatched_boxsize_dimension(boxsize):
 
 def test_all_particle_types_required_fields_defined():
     """Check that all available particle types have a required_fields listing."""
+    import swiftsimio.metadata.writer as writer_metadata
+
     for particle_name in particle_name_underscores.values():
         assert hasattr(required_fields, particle_name)
+        assert hasattr(writer_metadata, particle_name)
+
+
+def test_writer_physical_boxsize_and_no_input_mutation(tmp_path):
+    """Physical boxsize is converted to comoving and setter does not mutate inputs."""
+    a = 0.5
+    boxsize = cosmo_array(
+        [50.0, 50.0, 50.0], u.Mpc, comoving=False, scale_factor=a, scale_exponent=1
+    )
+    w = Writer(boxsize=boxsize, scale_factor=a)
+    assert w.boxsize.comoving is True
+    assert np.allclose(w.boxsize.to_value(u.Mpc), [100.0, 100.0, 100.0])
+    assert boxsize.comoving is False  # caller's boxsize unchanged
+
+    with pytest.raises(AssertionError, match="scale factor of boxsize"):
+        Writer(boxsize=boxsize, scale_factor=0.8)
+
+    coords_in = cosmo_array(
+        np.ones((4, 3), dtype=float),
+        u.kpc,
+        comoving=False,
+        scale_factor=a,
+        scale_exponent=1,
+    )
+    w.gas.coordinates = coords_in
+    assert coords_in.comoving is False
+    assert coords_in.units == u.kpc
+    assert np.allclose(coords_in.to_value(u.kpc), 1.0)
+
+
+def test_writer_header_highword_masstable_and_empty_write(tmp_path):
+    """Check HighWord length, variable MassTable, and empty write."""
+    a = 0.5
+    w_empty = Writer(
+        boxsize=cosmo_array(
+            [10.0, 10.0, 10.0], u.Mpc, comoving=True, scale_factor=a, scale_exponent=1
+        ),
+        scale_factor=a,
+    )
+    empty_file = tmp_path / "empty.hdf5"
+    w_empty.write(empty_file)
+    with h5py.File(empty_file, "r") as f:
+        assert len(f["Header"].attrs["NumPart_Total_HighWord"]) == len(
+            f["Header"].attrs["NumPart_Total"]
+        )
+
+    w_var = create_minimal_writer(a=a, n_p=4)
+    w_var.gas.masses = cosmo_array(
+        np.array([1.0, 2.0, 3.0, 4.0]) * 1e6,
+        u.solMass,
+        comoving=True,
+        scale_factor=a,
+        scale_exponent=0,
+    )
+    var_file = tmp_path / "var_mass.hdf5"
+    w_var.write(var_file)
+    with h5py.File(var_file, "r") as f:
+        assert f["Header"].attrs["MassTable"][0] == 0.0
+        assert len(f["Header"].attrs["NumPart_Total_HighWord"]) == len(
+            f["Header"].attrs["NumPart_Total"]
+        )

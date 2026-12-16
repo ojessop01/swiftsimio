@@ -8,6 +8,7 @@ from .required_fields import (
     stars,
     black_holes,
     neutrinos,
+    sidm,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "stars",
     "black_holes",
     "neutrinos",
+    "sidm",
 ]
