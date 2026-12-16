@@ -2520,7 +2520,7 @@ class cosmo_array(unyt_array):
                 ),
             )
         elif isinstance(b, _AHelper):
-            return (1 / b).__mul__(self)
+            return b.__rtruediv__(self)
         else:
             return super().__truediv__(b)
 
@@ -2945,25 +2945,27 @@ class _AHelper:
         object
             The result of the ufunc call, with our cosmology attribute processing applied.
         """
-        if ufunc not in (np.multiply, np, divide):
+        if ufunc not in (np.multiply, np.divide):
             return NotImplemented
         prepared_input = []
-        for inp in inputs:
+        a_helper_idx = -1
+        for idx, inp in enumerate(inputs):
             if isinstance(inp, _AHelper):
                 prepared_input.append(unyt_quantity(1, inp.units))
                 a_helper_input: _AHelper = inp
+                a_helper_idx = idx
             else:
                 prepared_input.append(inp)
         result = getattr(ufunc, method)(
             *prepared_input,
             **kwargs,
         )
+        exponent_sign = -1 if (ufunc is np.divide and a_helper_idx == 1) else 1
         return (cosmo_array if np.asarray(result).ndim else cosmo_quantity)(
             result,
             comoving=a_helper_input._comoving,
             scale_factor=a_helper_input.scale_factor,
-            scale_exponent=(-1 if ufunc is np.divide else 1)
-            * a_helper_input.scale_exponent,
+            scale_exponent=exponent_sign * a_helper_input.scale_exponent,
         )
 
     @singledispatchmethod
@@ -3153,9 +3155,9 @@ class _AHelper:
             ``other`` :class:`~swiftsimio.objects.cosmo_array`.
         """
         if self._comoving:
-            other.convert_to_comoving()  # no-op if already comoving
+            other = other.to_comoving()
         elif self._comoving is False:
-            other.convert_to_physical()  # no-op if already physical
+            other = other.to_physical()
         return other.__class__(
             other.ndview,
             units=other.units * self.units,
@@ -3206,11 +3208,18 @@ class _AHelper:
         ~swiftsimio.objects._AHelper or ~swiftsimio.objects.cosmo_aray
             The result of applying the helper to the other operand.
         """
+        if isinstance(other, unyt.unit_object.Unit):
+            return self.__class__(
+                scale_factor=self._scale_factor,
+                scale_exponent=self.scale_exponent,
+                units=self.units / other,
+                comoving=self._comoving_state,
+            )
         # avoid using other ** -1, e.g. integers raise on this
         inv: "_AHelper | cosmo_array" = other * _AHelper(
             scale_factor=self._scale_factor,
             scale_exponent=-self.scale_exponent,
-            units=self.units,
+            units=self.units**-1,
             comoving=self._comoving_state,
         )
         return 1 / inv
@@ -3238,7 +3247,7 @@ class _AHelper:
         return other * _AHelper(
             scale_factor=self._scale_factor,
             scale_exponent=-self.scale_exponent,
-            units=self.units,
+            units=self.units**-1,
             comoving=self._comoving_state,
         )
 

@@ -176,7 +176,7 @@ def test_division(data, order):
     operands = {"a": a, "data": data}
     first, second = [operands[i] for i in order.split("_")]
     cosmo = first / second
-    if isinstance(first, u.Unit):
+    if isinstance(first, u.Unit) or isinstance(second, u.Unit):
         assert isinstance(cosmo, _AHelper)
     elif np.asarray(data).ndim == 0:
         assert isinstance(cosmo, cosmo_quantity)
@@ -186,7 +186,7 @@ def test_division(data, order):
     if isinstance(cosmo, _AHelper):
         assert cosmo._comoving == a._comoving
     else:
-        assert cosmo.comoving == getattr(data, "comoving", a._comoving)
+        assert cosmo.comoving == a._comoving
     if isinstance(cosmo, _AHelper):
         assert cosmo.scale_factor == scale_factor
     else:
@@ -424,3 +424,48 @@ def test_valid_transform_correctly_initialized():
     )
     assert ([10 * u.Mpc, 10 * u.Mpc] * a.physical).valid_transform
     assert ([x, x] * a.physical).valid_transform is False
+
+
+def test_division_with_units_and_ufunc():
+    """Check _AHelper division preserves units and scale_exponent sign."""
+    a = _AHelper(scale_factor=0.5)
+    cMpc = a.comoving * u.Mpc
+
+    inv_cMpc = 1 / cMpc
+    assert isinstance(inv_cMpc, cosmo_quantity)
+    assert inv_cMpc.units == u.Mpc**-1
+    assert inv_cMpc.cosmo_factor == cosmo_factor.create(0.5, -1)
+
+    half_cMpc = cMpc / 2
+    assert isinstance(half_cMpc, cosmo_quantity)
+    assert np.isclose(half_cMpc.to_value(u.Mpc), 0.5)
+    assert half_cMpc.units == u.Mpc
+    assert half_cMpc.cosmo_factor == cosmo_factor.create(0.5, 1)
+
+    vel_unit = cMpc / u.s
+    assert isinstance(vel_unit, _AHelper)
+    assert vel_unit.units == u.Mpc / u.s
+    assert vel_unit.scale_exponent == 1
+
+    ufunc_num = np.divide(cMpc, np.array([2.0]))
+    assert isinstance(ufunc_num, cosmo_array)
+    assert np.allclose(ufunc_num.to_value(u.Mpc), [0.5])
+    assert ufunc_num.cosmo_factor == cosmo_factor.create(0.5, 1)
+
+    ufunc_den = np.divide(np.array([2.0]), cMpc)
+    assert isinstance(ufunc_den, cosmo_array)
+    assert np.allclose(ufunc_den.to_value(1 / u.Mpc), [2.0])
+    assert ufunc_den.cosmo_factor == cosmo_factor.create(0.5, -1)
+
+
+def test_multiply_cosmo_array_does_not_mutate_input():
+    """Multiplying a cosmo_array by _AHelper must not mutate the input in-place."""
+    a = _AHelper(scale_factor=0.5)
+    x = cosmo_array(
+        [1.0, 2.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+    )
+    y = x * a.physical
+    assert x.comoving is True
+    assert np.allclose(x.to_value(u.Mpc), [1.0, 2.0])
+    assert y.comoving is False
+    assert np.allclose(y.to_value(u.Mpc), [0.5, 1.0])
