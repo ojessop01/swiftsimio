@@ -793,3 +793,176 @@ class TestComovingConversion:
         assert np.allclose(
             result.to_comoving_value(u.kpc), np.array([2001, 4002, 6003])
         )
+
+
+class TestCosmoFactorEqualityAndRegistry:
+    """Tests for cosmo_factor equality and specific ufunc cosmo_factor handlers."""
+
+    def test_cosmo_factor_equality_checks_expr(self):
+        """Different exponents at a=1 must not compare equal; != works for others."""
+        assert cosmo_factor(a**1, 1.0) != cosmo_factor(a**2, 1.0)
+        assert cosmo_factor(a**1, 1.0) == cosmo_factor(a**1.0, 1.0)
+        assert cosmo_factor.create(0.5, 0) == cosmo_factor(a**0.0, 0.5)
+        assert cosmo_factor(a**1, 1.0) != "foo"
+        assert not (cosmo_factor(a**1, 1.0) == "foo")
+
+    def test_maximum_minimum_preserve(self):
+        """maximum/minimum keep the cosmo_factor when one input is plain unyt."""
+        ca = cosmo_array(
+            [1.0, 2.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        with pytest.warns(RuntimeWarning, match="Mixing arguments"):
+            res = np.maximum(1.5 * u.Mpc, ca)
+        assert res.cosmo_factor == ca.cosmo_factor
+        with pytest.warns(RuntimeWarning, match="Mixing arguments"):
+            res = np.minimum(1.5 * u.Mpc, ca)
+        assert res.cosmo_factor == ca.cosmo_factor
+
+    def test_copysign_different_exponents(self):
+        """Check copysign takes the cosmo_factor of the first argument only."""
+        pos = cosmo_array(
+            [1.0, 2.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        sgn = cosmo_array(
+            [-1.0, 1.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=2
+        )
+        res = np.copysign(pos, sgn)
+        assert np.allclose(res.to_value(u.Mpc), [-1.0, 2.0])
+        assert res.cosmo_factor == pos.cosmo_factor
+
+    def test_divmod_cosmo_factors(self):
+        """Check divmod quotient is cf1/cf2 and remainder is cf1."""
+        x = cosmo_array(
+            [5.0, 7.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        q, r = np.divmod(x, x)
+        assert q.cosmo_factor == cosmo_factor.create(0.5, 0)
+        assert r.cosmo_factor == x.cosmo_factor
+
+    def test_heaviside_no_cosmo_factor(self):
+        """Heaviside output is a dimensionless step with no cosmo_factor scaling."""
+        x = cosmo_array(
+            [-1.0, 2.0],
+            u.dimensionless,
+            comoving=True,
+            scale_factor=0.5,
+            scale_exponent=0,
+        )
+        res = np.heaviside(x, x)
+        assert np.allclose(np.asarray(res), [0.0, 1.0])
+        assert getattr(res, "cosmo_factor", None) in (None, cosmo_factor(None, None))
+
+    def test_exception_args(self):
+        """Custom exceptions forward their message to Exception.__init__."""
+        from swiftsimio.objects import (
+            InvalidConversionError,
+            InvalidSnapshot,
+            InvalidCosmoUnit,
+        )
+
+        for exc_cls in (
+            InvalidConversionError,
+            InvalidScaleFactor,
+            InvalidSnapshot,
+            InvalidCosmoUnit,
+        ):
+            exc = exc_cls("msg")
+            assert exc.args[0] == "msg"
+            assert "msg" in str(exc)
+
+
+class TestNumpyCosmoFactorPropagation:
+    """Check cosmo_factor (and unit) propagation for specific numpy functions."""
+
+    def _ca(self, x: np.ndarray, exp: float = 1) -> cosmo_array:
+        """
+        Make a comoving test array.
+
+        Parameters
+        ----------
+        x : np.ndarray
+            The values.
+
+        exp : float
+            The scale factor exponent.
+
+        Returns
+        -------
+        cosmo_array
+            The test array.
+        """
+        return cosmo_array(
+            x, u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=exp
+        )
+
+    def test_var(self):
+        """Variance has squared units and cosmo_factor."""
+        res = np.var(self._ca(np.arange(4.0)))
+        assert res.units == u.Mpc**2
+        assert res.cosmo_factor == cosmo_factor.create(0.5, 2)
+
+    def test_fft(self):
+        """FFTs preserve units and cosmo_factor."""
+        for func in (np.fft.fft, np.fft.ifft, np.fft.rfft):
+            res = func(self._ca(np.arange(4.0)))
+            assert res.units == u.Mpc
+            assert res.cosmo_factor == cosmo_factor.create(0.5, 1)
+
+    def test_einsum(self):
+        """Einsum multiplies operand units and cosmo_factors."""
+        x = self._ca(np.array([1.0, 2.0]))
+        v = cosmo_array(
+            [3.0, 4.0], u.km / u.s, comoving=True, scale_factor=0.5, scale_exponent=0
+        )
+        res = np.einsum("i,i->", x, x)
+        assert res.units == u.Mpc**2
+        assert res.cosmo_factor == cosmo_factor.create(0.5, 2)
+        assert np.isclose(res.to_value(u.Mpc**2), 5.0)
+        res = np.einsum("i,i->", x, v)
+        assert res.units == u.Mpc * u.km / u.s
+        assert res.cosmo_factor == cosmo_factor.create(0.5, 1)
+
+    def test_det_batched(self):
+        """Batched determinants scale with the matrix size, not the batch size."""
+        res = np.linalg.det(self._ca(np.tile(2 * np.eye(2), (5, 1, 1))))
+        assert res.shape == (5,)
+        assert res.units == u.Mpc**2
+        assert res.cosmo_factor == cosmo_factor.create(0.5, 2)
+        assert np.allclose(res.to_value(u.Mpc**2), 4.0)
+
+    def test_svd_singular_values(self):
+        """Singular values from svd carry cosmo attributes."""
+        U, S, Vh = np.linalg.svd(self._ca(np.eye(2)))
+        assert isinstance(S, cosmo_array)
+        assert S.cosmo_factor == cosmo_factor.create(0.5, 1)
+        assert S.comoving is True
+
+    def test_prod(self):
+        """Prod handles empty reductions and axis tuples."""
+        res = np.prod(self._ca(np.empty((0, 3))), axis=1)
+        assert res.shape == (0,)
+        assert res.units == u.Mpc**3
+        assert res.cosmo_factor == cosmo_factor.create(0.5, 3)
+        res = np.prod(self._ca(np.full((2, 3), 2.0)), axis=(0, 1))
+        assert res.units == u.Mpc**6
+        assert res.cosmo_factor == cosmo_factor.create(0.5, 6)
+        assert np.isclose(res.to_value(u.Mpc**6), 64.0)
+
+    @pytest.mark.parametrize("density", (False, True))
+    def test_histogramdd_bin_cosmo_factors(self, density):
+        """Each histogramdd bin-edge array keeps its own dimension's cosmo_factor."""
+        x = self._ca(np.array([1.0, 2.0, 3.0]), exp=1)
+        v = self._ca(np.array([1.0, 2.0, 3.0]), exp=0)
+        _, (e0, e1) = np.histogramdd([x, v], bins=2, density=density)
+        assert e0.cosmo_factor == cosmo_factor.create(0.5, 1)
+        assert e1.cosmo_factor == cosmo_factor.create(0.5, 0)
+
+    def test_histogram2d_density_mixed_comoving(self):
+        """With density=True, bin edges are labelled with the coerced comoving state."""
+        x = self._ca(np.array([1.0, 2.0, 3.0]))
+        y = cosmo_array(
+            [1.0, 2.0, 3.0], u.Mpc, comoving=False, scale_factor=0.5, scale_exponent=1
+        )
+        _, xedges, yedges = np.histogram2d(x, y, bins=2, density=True)
+        assert yedges.comoving is True
+        assert np.allclose(yedges.to_physical_value(u.Mpc), [1.0, 2.0, 3.0])
