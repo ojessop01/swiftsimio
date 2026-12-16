@@ -83,8 +83,8 @@ compact-support radius is estimated:
 
 where :math:`r` is ``res`` and :math:`\gamma_k` is the kernel gamma (for
 the default Wendland-C2 kernel :math:`1.897367` in 2D and :math:`1.936492` in
-3D, the same values used by the other backends; see :doc:`kernels`). The particle is then assigned to hierarchy level
-:math:`L`:
+3D, the same values used by the other backends; see :doc:`kernels`). The
+particle is then assigned to hierarchy level :math:`L`:
 
 .. math::
 
