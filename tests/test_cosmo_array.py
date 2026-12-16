@@ -1695,3 +1695,39 @@ class TestArrayCreation:
         assert cosmo_out.cosmo_factor == cosmo_in.cosmo_factor
         assert cosmo_out.valid_transform == cosmo_in.valid_transform
         assert cosmo_out.compression == cosmo_in.compression
+
+
+def test_prepare_array_func_args_physical_coercion_and_compression():
+    """Verify physical coercion, compression extraction, and kwarg valid_transform."""
+    from swiftsimio._array_functions import _prepare_array_func_args
+
+    c = cosmo_array(
+        [10.0],
+        u.Mpc,
+        comoving=True,
+        scale_factor=0.5,
+        scale_exponent=1,
+        compression="gzip",
+    )
+    p = cosmo_array(
+        [1.0],
+        u.Mpc,
+        comoving=False,
+        scale_factor=0.5,
+        scale_exponent=1,
+        valid_transform=False,
+    )
+
+    res = c + p
+    assert res.comoving is False
+    assert np.allclose(res.to_value(u.Mpc), [6.0])
+
+    # Unary ufunc preserves compression string rather than (True, 'gzip') tuple
+    assert (-c).compression == "gzip"
+    assert (c * 2.0).compression == "gzip"
+
+    # Non-transformable physical array in kwargs triggers physical coercion
+    hr = _prepare_array_func_args(c, other=p)
+    assert hr["comoving"] is False
+    assert hr["args"][0].comoving is False
+    assert np.allclose(hr["args"][0].to_value(u.Mpc), [5.0])
