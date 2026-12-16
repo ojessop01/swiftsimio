@@ -89,10 +89,11 @@ def deposit(
         y_pos_scaled = (y_pos % box_over_fold_y) * inv_box_over_fold_y
         z_pos_scaled = (z_pos % box_over_fold_z) * inv_box_over_fold_z
 
-        # Convert to grid position
-        x_pix = np.int32(x_pos_scaled * float_res)
-        y_pix = np.int32(y_pos_scaled * float_res)
-        z_pix = np.int32(z_pos_scaled * float_res)
+        # Convert to grid position; floating point rounding (e.g. -1e-17 % L == L)
+        # can give exactly res, so clamp to stay inside the grid
+        x_pix = min(np.int32(x_pos_scaled * float_res), res - 1)
+        y_pix = min(np.int32(y_pos_scaled * float_res), res - 1)
+        z_pix = min(np.int32(z_pos_scaled * float_res), res - 1)
 
         # Deposit the mass
         output[x_pix, y_pix, z_pix] += mass * inv_volume_element
@@ -235,8 +236,8 @@ def render_to_deposit(
                 "coordinates!"
             )
 
-    # Get the box size
-    boxsize = data.metadata.boxsize
+    # Get the box size, in the same comoving/physical frame as the positions
+    boxsize = data.metadata.boxsize.to(positions.units, comoving=positions.comoving)
 
     if not boxsize.units == positions.units:
         raise AttributeError("Box size and positions have different units!")
@@ -262,10 +263,8 @@ def render_to_deposit(
     comoving = positions.comoving
     coord_cosmo_factor = positions.cosmo_factor
 
-    units = 1.0 / (
-        data.metadata.boxsize[0] * data.metadata.boxsize[1] * data.metadata.boxsize[2]
-    )
-    units.convert_to_units(1.0 / data.metadata.boxsize.units**3)
+    units = 1.0 / (boxsize[0] * boxsize[1] * boxsize[2])
+    units.convert_to_units(1.0 / boxsize.units**3)
 
     units *= quantity.units
     new_cosmo_factor = quantity.cosmo_factor / (coord_cosmo_factor**3)
@@ -386,7 +385,7 @@ def folded_depositions_to_power_spectrum(
         np.zeros(number_of_wavenumber_bins),
         units=box_volume.units,
         comoving=box_volume.comoving,
-        cosmo_factor=box_volume.cosmo_factor**-1,
+        cosmo_factor=box_volume.cosmo_factor,
         name="Power spectrum $P(k)$",
     )
     folding_tracker = np.ones(number_of_wavenumber_bins, dtype=float)
@@ -426,19 +425,21 @@ def folded_depositions_to_power_spectrum(
         # for the last one we don't really care so much.
 
         if folding != final_folding:
+            # Nyquist wavenumber of this fold, k = pi * N * 2**fold / L
             cutoff_wavenumber = (
-                2.0**folding * np.min(depositions[folding].shape) / np.min(boxsize)
+                np.pi
+                * 2.0**folding
+                * np.min(depositions[folding].shape)
+                / np.min(boxsize)
             )
 
-            if cutoff_above_wavenumber_fraction is not None:
+            if cutoff_above_wavenumber_fraction is not None and np.any(use_bins):
                 maximally_sampled_wavenumber = np.max(
                     folded_wavenumber_centers[use_bins]
                 )
-                cutoff_wavenumber = np.min(
-                    [
-                        cutoff_above_wavenumber_fraction * maximally_sampled_wavenumber,
-                        cutoff_above_wavenumber_fraction * cutoff_wavenumber,
-                    ]
+                cutoff_wavenumber = np.minimum(
+                    cutoff_above_wavenumber_fraction * maximally_sampled_wavenumber,
+                    cutoff_above_wavenumber_fraction * cutoff_wavenumber,
                 )
 
             use_bins = np.logical_and(
