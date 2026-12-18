@@ -14,10 +14,6 @@ from swiftsimio.visualisation.volume_render_backends import (
     backends as volume_render_backends,
     backends_parallel as volume_render_backends_parallel,
 )
-from swiftsimio.visualisation.volume_render_backends import (
-    scatter_multiple_fields as scatter_multiple_fields_serial,
-    scatter_multiple_fields_parallel,
-)
 from swiftsimio.visualisation.projection_backends import (
     backends as projection_backends,
     backends_parallel as projection_backends_parallel,
@@ -903,59 +899,6 @@ class TestVolumeRender:
 
         return
 
-    @pytest.mark.parametrize("parallel", [False, True])
-    @pytest.mark.parametrize("box_size", [0.0, 1.0])
-    def test_volume_render_multiple_fields(self, parallel, box_size):
-        """Check that rendering several fields at once matches one at a time."""
-        number_of_parts = 1000
-        number_of_fields = 3
-        h_max = np.float32(0.05)
-        resolution = 64
-
-        rng = np.random.default_rng(seed=0)
-        coordinates = rng.random((3, number_of_parts)).astype(np.float64)
-        hsml = rng.random(number_of_parts).astype(np.float32) * h_max
-        # include some kernels small enough to drop to a single cell
-        hsml[::10] = 1e-4
-        masses = rng.random((number_of_fields, number_of_parts)).astype(np.float32)
-
-        if parallel:
-            scatter = volume_render_backends_parallel["scatter"]
-            scatter_multiple_fields = scatter_multiple_fields_parallel
-        else:
-            scatter = volume_render_backends["scatter"]
-            scatter_multiple_fields = scatter_multiple_fields_serial
-
-        images = scatter_multiple_fields(
-            x=coordinates[0],
-            y=coordinates[1],
-            z=coordinates[2],
-            m=masses,
-            h=hsml,
-            res=resolution,
-            box_x=box_size,
-            box_y=box_size,
-            box_z=box_size,
-        )
-
-        assert images.shape == (number_of_fields, resolution, resolution, resolution)
-
-        for field in range(number_of_fields):
-            image = scatter(
-                x=coordinates[0],
-                y=coordinates[1],
-                z=coordinates[2],
-                m=masses[field],
-                h=hsml,
-                res=resolution,
-                box_x=box_size,
-                box_y=box_size,
-                box_z=box_size,
-            )
-            assert np.isclose(images[field], image).all()
-
-        return
-
     def test_volume_render_and_unfolded_deposit(self):
         """Test that volume render and unfolded deposit can give the same result."""
         x = np.array([100, 200])
@@ -1395,6 +1338,42 @@ class TestNestedVolumeRender:
         expected[8, 8, 8] = resolution**3
         np.testing.assert_allclose(image, expected)
         np.testing.assert_allclose(image, backend_set["scatter"](**kwargs))
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("box_size", [0.0, 1.0])
+@pytest.mark.parametrize(
+    "backends, backends_parallel, backend, axes",
+    [
+        (projection_backends, projection_backends_parallel, "fast", "xy"),
+        (volume_render_backends, volume_render_backends_parallel, "scatter", "xyz"),
+    ],
+)
+def test_scatter_multiple_fields(
+    backends, backends_parallel, backend, axes, box_size, parallel
+):
+    """Check that several fields at once match one call per field."""
+    scatter = (backends_parallel if parallel else backends)[backend]
+    rng = np.random.default_rng(42)
+    number_of_particles = 500
+    res = 16
+    kwargs = {axis: rng.uniform(0.0, 1.0, number_of_particles) for axis in axes}
+    kwargs.update({f"box_{axis}": box_size for axis in axes})
+    # include kernels small enough to fall into a single cell
+    kwargs["h"] = (10 ** rng.uniform(-2.5, -0.7, number_of_particles)).astype(
+        np.float32
+    )
+    kwargs["res"] = res
+    masses = rng.uniform(0.5, 1.5, (3, number_of_particles)).astype(np.float32)
+
+    images = scatter(**kwargs, m=masses)
+
+    assert images.shape == (3,) + (res,) * len(axes)
+    for field in range(3):
+        image = scatter(**kwargs, m=masses[field])
+        assert image.shape == (res,) * len(axes)
+        assert image.any()
+        assert np.array_equal(images[field], image)
 
 
 def test_selection_render(cosmological_volume_only_single_local):

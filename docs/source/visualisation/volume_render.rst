@@ -459,36 +459,14 @@ need to re-scale this back to your original dimensions to get it in the
 correct units, and do not forget that it now represents the smoothed quantity
 per volume.
 
+The ``"scatter"`` backend can deposit several fields at once, evaluating the kernel only
+once per voxel for all of them. Pass ``m`` as an array of shape
+``[number_of_fields, number_of_particles]`` (for example
+``m=np.stack([masses, luminosities])``) and ``out`` will have shape
+``[number_of_fields, res, res, res]``.
+
 If the optional arguments ``box_x``, ``box_y`` and ``box_z`` are provided, they
 should contain the simulation box size in the same re-scaled coordinates as
 ``x``, ``y`` and ``z``. The rendering function will then correctly apply
 periodic boundary wrapping. If ``box_x``, ``box_y`` and ``box_z`` are not
 provided or set to 0, no periodic boundaries are applied.
-
-Several quantities can be rendered at once with
-:func:`~swiftsimio.visualisation.volume_render_backends.scatter.scatter_multiple_fields`
-(and
-:func:`~swiftsimio.visualisation.volume_render_backends.scatter.scatter_multiple_fields_parallel`
-for the parallel version). These take the same arguments as the ``"scatter"``
-backend, except that ``m`` is a 2D array with one row per quantity, of shape
-``[n_quantities, n_particles]``. Each quantity is smoothed onto its own grid, giving
-the same result as calling the ``"scatter"`` backend once per quantity, but the
-kernel is only evaluated once for every particle and voxel. This is faster when the
-quantities share positions and smoothing lengths, for example the luminosities of the
-stars in several bands:
-
-.. code-block:: python
-
-   import numpy as np
-   from swiftsimio.visualisation.volume_render_backends import (
-       scatter_multiple_fields,
-       scatter_multiple_fields_parallel,
-   )
-
-   m = np.stack([luminosity_band_1, luminosity_band_2, luminosity_band_3])
-
-   out = scatter_multiple_fields(x=x, y=y, z=z, h=h, m=m, res=res)
-
-``out`` will have shape ``[n_quantities, res, res, res]``, and ``out[i]`` is the grid
-of quantity ``m[i]``. The parallel version uses ``NUM_THREADS`` times the memory of the
-output grids, as for the ``"scatter"`` backend.

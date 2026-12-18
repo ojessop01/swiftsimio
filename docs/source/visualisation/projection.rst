@@ -455,6 +455,12 @@ inputs are dimensionless). Then you may use the functions as follows:
 to re-scale this back to your original dimensions to get it in the correct units,
 and do not forget that it now represents the smoothed quantity per surface area.
 
+The ``"fast"`` backend can deposit several fields at once, evaluating the kernel only
+once per pixel for all of them. Pass ``m`` as an array of shape
+``[number_of_fields, number_of_particles]`` (for example
+``m=np.stack([masses, luminosities])``) and ``out`` will have shape
+``[number_of_fields, res, res]``.
+
 If the optional arguments ``box_x`` and ``box_y`` are provided, they should
 contain the simulation box size in the same re-scaled coordinates as ``x`` and
 ``y``. The projection backend will then correctly apply periodic boundary
