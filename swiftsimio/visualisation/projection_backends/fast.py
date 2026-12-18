@@ -14,6 +14,71 @@ from swiftsimio.visualisation.projection_backends.kernels import (
 from swiftsimio.visualisation.projection_backends.kernels import kernel_gamma
 
 
+def scatter(
+    x: np.float64,
+    y: np.float64,
+    m: np.float32,
+    h: np.float32,
+    res: int,
+    box_x: np.float64 = 0.0,
+    box_y: np.float64 = 0.0,
+) -> np.ndarray:
+    """
+    Create a weighted scatter plot.
+
+    Computes contributions to from particles with positions (`x`,`y`) with smoothing
+    lengths `h` weighted by quantities `m`. This includes periodic boundary effects.
+
+    Parameters
+    ----------
+    x : np.ndarray[np.float64]
+        Array of x-positions of the particles. Must be bounded by [0, 1].
+
+    y : np.ndarray[np.float64]
+        Array of y-positions of the particles. Must be bounded by [0, 1].
+
+    m : np.ndarray[np.float32]
+        Array of masses (or otherwise weights) of the particles.
+        Several fields can be deposited at once by passing an array of shape (fields,
+        particles).
+
+    h : np.ndarray[np.float32]
+        Array of smoothing lengths of the particles.
+
+    res : int
+        The number of pixels along one axis, i.e. this returns a square
+        of res * res.
+
+    box_x : np.float64
+        Box size in x, in the same rescaled length units as x and y. Used
+        for periodic wrapping.
+
+    box_y : np.float64
+        Box size in y, in the same rescaled length units as x and y. Used
+        for periodic wrapping.
+
+    Returns
+    -------
+    np.ndarray[np.float32, np.float32, np.float32]
+        Pixel grid of quantity.
+        If ``m`` has several fields, the grids of all fields are stacked along a new
+        first axis.
+
+    See Also
+    --------
+    scatter_parallel
+        Parallel implementation of this function.
+
+    Notes
+    -----
+    Explicitly defining the types in this function allows for a 25-50% performance
+    improvement. In our testing, using numpy floats and integers is also an improvement
+    over using the numba ones.
+    """
+    image = _scatter(x, y, np.atleast_2d(m), h, res, box_x, box_y)
+    return image if np.ndim(m) > 1 else image[0]
+
+
 @jit(nopython=True, fastmath=True)
 def _scatter(
     x: np.float64,
@@ -137,6 +202,73 @@ def _scatter(
     return image
 
 
+def scatter_parallel(
+    x: np.float64,
+    y: np.float64,
+    m: np.float32,
+    h: np.float32,
+    res: int,
+    box_x: np.float64 = 0.0,
+    box_y: np.float64 = 0.0,
+) -> np.ndarray:
+    """
+    Parallel implementation of scatter.
+
+    Creates a weighted scatter plot. Computes contributions from
+    particles with positions (`x`,`y`) with smoothing lengths `h`
+    weighted by quantities `m`.
+    This includes periodic boundary effects.
+
+    Parameters
+    ----------
+    x : np.ndarray[np.float64]
+        Array of x-positions of the particles. Must be bounded by [0, 1].
+
+    y : np.ndarray[np.float64]
+        Array of y-positions of the particles. Must be bounded by [0, 1].
+
+    m : np.ndarray[np.float32]
+        Array of masses (or otherwise weights) of the particles.
+        Several fields can be deposited at once by passing an array of shape (fields,
+        particles).
+
+    h : np.ndarray[np.float32]
+        Array of smoothing lengths of the particles.
+
+    res : int
+        The number of pixels along one axis, i.e. this returns a square
+        of res * res.
+
+    box_x : np.float64
+        Box size in x, in the same rescaled length units as x and y. Used
+        for periodic wrapping.
+
+    box_y : np.float64
+        Box size in y, in the same rescaled length units as x and y. Used
+        for periodic wrapping.
+
+    Returns
+    -------
+    np.ndarray[np.float32, np.float32, np.float32]
+        Pixel grid of quantity.
+        If ``m`` has several fields, the grids of all fields are stacked along a new
+        first axis.
+
+    See Also
+    --------
+    scatter
+        Creates 2D scatter plot from SWIFT data.
+
+    Notes
+    -----
+    Explicitly defining the types in this function allows for a 25-50% performance
+    improvement. In our testing, using numpy floats and integers is also an improvement
+    over using the numba ones.
+    """
+    image = _scatter_parallel(x, y, np.atleast_2d(m), h, res, box_x, box_y)
+    return image if np.ndim(m) > 1 else image[0]
+
+
 @jit(nopython=True, fastmath=True, parallel=True)
 def _scatter_parallel(
     x: np.float64,
@@ -176,133 +308,3 @@ def _scatter_parallel(
         )
 
     return output
-
-
-def scatter(
-    x: np.float64,
-    y: np.float64,
-    m: np.float32,
-    h: np.float32,
-    res: int,
-    box_x: np.float64 = 0.0,
-    box_y: np.float64 = 0.0,
-) -> np.ndarray:
-    """
-    Create a weighted scatter plot.
-
-    Computes contributions to from particles with positions (`x`,`y`) with smoothing
-    lengths `h` weighted by quantities `m`. This includes periodic boundary effects.
-
-    Parameters
-    ----------
-    x : np.ndarray[np.float64]
-        Array of x-positions of the particles. Must be bounded by [0, 1].
-
-    y : np.ndarray[np.float64]
-        Array of y-positions of the particles. Must be bounded by [0, 1].
-
-    m : np.ndarray[np.float32]
-        Array of masses (or otherwise weights) of the particles. Several fields can
-        be deposited at once by passing an array of shape (fields, particles); the
-        kernel is then evaluated once per pixel for all of them.
-
-    h : np.ndarray[np.float32]
-        Array of smoothing lengths of the particles.
-
-    res : int
-        The number of pixels along one axis, i.e. this returns a square
-        of res * res.
-
-    box_x : np.float64
-        Box size in x, in the same rescaled length units as x and y. Used
-        for periodic wrapping.
-
-    box_y : np.float64
-        Box size in y, in the same rescaled length units as x and y. Used
-        for periodic wrapping.
-
-    Returns
-    -------
-    np.ndarray[np.float32, np.float32, np.float32]
-        Pixel grid of quantity, of shape (res, res), or (fields, res, res) if ``m``
-        has several fields.
-
-    See Also
-    --------
-    scatter_parallel
-        Parallel implementation of this function.
-
-    Notes
-    -----
-    Explicitly defining the types in this function allows for a 25-50% performance
-    improvement. In our testing, using numpy floats and integers is also an improvement
-    over using the numba ones.
-    """
-    image = _scatter(x, y, np.atleast_2d(m), h, res, box_x, box_y)
-    return image if np.ndim(m) > 1 else image[0]
-
-
-def scatter_parallel(
-    x: np.float64,
-    y: np.float64,
-    m: np.float32,
-    h: np.float32,
-    res: int,
-    box_x: np.float64 = 0.0,
-    box_y: np.float64 = 0.0,
-) -> np.ndarray:
-    """
-    Parallel implementation of scatter.
-
-    Creates a weighted scatter plot. Computes contributions from
-    particles with positions (`x`,`y`) with smoothing lengths `h`
-    weighted by quantities `m`.
-    This includes periodic boundary effects.
-
-    Parameters
-    ----------
-    x : np.ndarray[np.float64]
-        Array of x-positions of the particles. Must be bounded by [0, 1].
-
-    y : np.ndarray[np.float64]
-        Array of y-positions of the particles. Must be bounded by [0, 1].
-
-    m : np.ndarray[np.float32]
-        Array of masses (or otherwise weights) of the particles. Several fields can
-        be deposited at once by passing an array of shape (fields, particles); the
-        kernel is then evaluated once per pixel for all of them.
-
-    h : np.ndarray[np.float32]
-        Array of smoothing lengths of the particles.
-
-    res : int
-        The number of pixels along one axis, i.e. this returns a square
-        of res * res.
-
-    box_x : np.float64
-        Box size in x, in the same rescaled length units as x and y. Used
-        for periodic wrapping.
-
-    box_y : np.float64
-        Box size in y, in the same rescaled length units as x and y. Used
-        for periodic wrapping.
-
-    Returns
-    -------
-    np.ndarray[np.float32, np.float32, np.float32]
-        Pixel grid of quantity, of shape (res, res), or (fields, res, res) if ``m``
-        has several fields.
-
-    See Also
-    --------
-    scatter
-        Creates 2D scatter plot from SWIFT data.
-
-    Notes
-    -----
-    Explicitly defining the types in this function allows for a 25-50% performance
-    improvement. In our testing, using numpy floats and integers is also an improvement
-    over using the numba ones.
-    """
-    image = _scatter_parallel(x, y, np.atleast_2d(m), h, res, box_x, box_y)
-    return image if np.ndim(m) > 1 else image[0]

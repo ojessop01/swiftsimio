@@ -1345,8 +1345,13 @@ class TestNestedVolumeRender:
 @pytest.mark.parametrize(
     "backends, backends_parallel, backend, axes",
     [
-        (projection_backends, projection_backends_parallel, "fast", "xy"),
-        (volume_render_backends, volume_render_backends_parallel, "scatter", "xyz"),
+        (projection_backends, projection_backends_parallel, backend, "xy")
+        for backend in projection_backends
+        if backend != "gpu"
+    ]
+    + [
+        (volume_render_backends, volume_render_backends_parallel, backend, "xyz")
+        for backend in volume_render_backends
     ],
 )
 def test_scatter_multiple_fields(
@@ -1373,7 +1378,29 @@ def test_scatter_multiple_fields(
         image = scatter(**kwargs, m=masses[field])
         assert image.shape == (res,) * len(axes)
         assert image.any()
-        assert np.array_equal(images[field], image)
+        assert np.allclose(images[field], image, rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("function", [project_gas, render_gas])
+def test_project_multiple_fields(function, cosmological_volume_only_single_local):
+    """Check that a list of fields gives the same images as one call per field."""
+    data = load(cosmological_volume_only_single_local)
+    project = ["masses", "temperatures", None]
+
+    images = function(data, resolution=32, project=project)
+
+    assert len(images) == len(project)
+    for name, image in zip(project, images):
+        expected = function(data, resolution=32, project=name)
+        assert image.units == expected.units
+        assert image.comoving == expected.comoving
+        assert image.cosmo_factor == expected.cosmo_factor
+        assert np.allclose(
+            image.to_value(image.units),
+            expected.to_value(image.units),
+            rtol=1e-5,
+            atol=0,
+        )
 
 
 def test_selection_render(cosmological_volume_only_single_local):

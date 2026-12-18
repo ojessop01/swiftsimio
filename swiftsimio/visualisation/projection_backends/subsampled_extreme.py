@@ -24,7 +24,6 @@ kernel_constant = np.float64(kernel_constant)
 kernel_gamma = np.float64(kernel_gamma)
 
 
-@jit(nopython=True, fastmath=True)
 def scatter(
     x: np.float64,
     y: np.float64,
@@ -51,6 +50,8 @@ def scatter(
 
     m : np.ndarray[np.float32]
         Array of masses (or otherwise weights) of the particles.
+        Several fields can be deposited at once by passing an array of shape (fields,
+        particles).
 
     h : np.ndarray[np.float32]
         Array of smoothing lengths of the particles.
@@ -71,6 +72,8 @@ def scatter(
     -------
     np.ndarray[np.float32, np.float32, np.float32]
         Pixel grid of quantity.
+        If ``m`` has several fields, the grids of all fields are stacked along a new
+        first axis.
 
     See Also
     --------
@@ -85,8 +88,24 @@ def scatter(
 
     Uses 4x the number of sampling points as in scatter in ``subsampled.py``.
     """
+    image = _scatter(x, y, np.atleast_2d(m), h, res, box_x, box_y)
+    return image if np.ndim(m) > 1 else image[0]
+
+
+@jit(nopython=True, fastmath=True)
+def _scatter(
+    x: np.float64,
+    y: np.float64,
+    m: np.float32,
+    h: np.float32,
+    res: int,
+    box_x: np.float64 = 0.0,
+    box_y: np.float64 = 0.0,
+) -> np.ndarray:
+    """Implement :func:`scatter` for weights ``m`` of shape (fields, particles)."""
     # Output array for our image
-    image = np.zeros((res, res), dtype=np.float64)
+    number_of_fields = m.shape[0]
+    image = np.zeros((number_of_fields, res, res), dtype=np.float64)
     maximal_array_index = np.int32(res) - 1
 
     # Change that integer to a float, we know that our x, y are bounded
@@ -143,7 +162,7 @@ def scatter(
         yshift_min = -1  # y_min is always at y=0
         yshift_max = int(np.ceil(1 / box_y) + 1)  # tile the box to cover [0, 1]
 
-    for x_pos_original, y_pos_original, mass, hsml in zip(x, y, m, h):
+    for particle, (x_pos_original, y_pos_original, hsml) in enumerate(zip(x, y, h)):
         # loop over periodic copies of this particle
         for xshift in range(xshift_min, xshift_max):
             for yshift in range(yshift_min, yshift_max):
@@ -156,7 +175,6 @@ def scatter(
                 particle_cell_y = np.int32(np.floor(float_res * y_pos))
 
                 # SWIFT stores hsml as the FWHM.
-                float_mass = np.float64(mass)
                 kernel_width = np.float64(kernel_gamma * hsml)
 
                 # The number of cells that this kernel spans
@@ -198,9 +216,10 @@ def scatter(
                         and particle_cell_y <= maximal_array_index
                     ):
                         # Very simple case - no overlaps.
-                        image[particle_cell_x, particle_cell_y] += (
-                            mass * inverse_cell_area
-                        )
+                        for field in range(number_of_fields):
+                            image[field, particle_cell_x, particle_cell_y] += (
+                                m[field, particle] * inverse_cell_area
+                            )
                     else:
                         # Use pre-calculated kernel with a basic dither to lay down
                         # overlap
@@ -243,10 +262,13 @@ def scatter(
                                     and pixel_y >= 0
                                     and pixel_y <= maximal_array_index
                                 ):
-                                    image[pixel_x, pixel_y] += (
-                                        float_mass
-                                        * dithered_kernel[x_dither_cell, y_dither_cell]
-                                    )
+                                    for field in range(number_of_fields):
+                                        image[field, pixel_x, pixel_y] += (
+                                            np.float64(m[field, particle])
+                                            * dithered_kernel[
+                                                x_dither_cell, y_dither_cell
+                                            ]
+                                        )
 
                 else:
                     # The number of times each pixel is subsampled.
@@ -313,16 +335,16 @@ def scatter(
                                     r = np.sqrt(distance_x_2 + distance_y_2)
                                     kernel_eval += kernel(r, kernel_width)
 
-                            image[cell_x, cell_y] += (
-                                float_mass
-                                * kernel_eval
-                                * inv_float_subsample_factor_square
-                            )
+                            for field in range(number_of_fields):
+                                image[field, cell_x, cell_y] += (
+                                    np.float64(m[field, particle])
+                                    * kernel_eval
+                                    * inv_float_subsample_factor_square
+                                )
 
     return image
 
 
-@jit(nopython=True, fastmath=True, parallel=True)
 def scatter_parallel(
     x: np.float64,
     y: np.float64,
@@ -350,6 +372,8 @@ def scatter_parallel(
 
     m : np.ndarray[np.float32]
         Array of masses (or otherwise weights) of the particles.
+        Several fields can be deposited at once by passing an array of shape (fields,
+        particles).
 
     h : np.ndarray[np.float32]
         Array of smoothing lengths of the particles.
@@ -370,6 +394,8 @@ def scatter_parallel(
     -------
     np.ndarray[np.float32, np.float32, np.float32]
         Pixel grid of quantity.
+        If ``m`` has several fields, the grids of all fields are stacked along a new
+        first axis.
 
     See Also
     --------
@@ -384,13 +410,28 @@ def scatter_parallel(
 
     Uses 4x the number of sampling points as in scatter_parallel in ``subsampled.py``.
     """
+    image = _scatter_parallel(x, y, np.atleast_2d(m), h, res, box_x, box_y)
+    return image if np.ndim(m) > 1 else image[0]
+
+
+@jit(nopython=True, fastmath=True, parallel=True)
+def _scatter_parallel(
+    x: np.float64,
+    y: np.float64,
+    m: np.float32,
+    h: np.float32,
+    res: int,
+    box_x: np.float64 = 0.0,
+    box_y: np.float64 = 0.0,
+) -> np.ndarray:
+    """Implement :func:`scatter_parallel` for weights ``m`` of shape (fields, particles)."""
     # Same as scatter, but executes in parallel! This is actually trivial,
     # we just make NUM_THREADS images and add them together at the end.
 
     number_of_particles = x.size
     core_particles = number_of_particles // NUM_THREADS
 
-    output = np.zeros((res, res), dtype=np.float64)
+    output = np.zeros((m.shape[0], res, res), dtype=np.float64)
 
     for thread in prange(NUM_THREADS):
         # Left edge is easy, just start at 0 and go to 'final'
@@ -404,10 +445,10 @@ def scatter_parallel(
         else:
             right_edge *= core_particles
 
-        output += scatter(
+        output += _scatter(
             x=x[left_edge:right_edge],
             y=y[left_edge:right_edge],
-            m=m[left_edge:right_edge],
+            m=m[:, left_edge:right_edge],
             h=h[left_edge:right_edge],
             res=res,
             box_x=box_x,

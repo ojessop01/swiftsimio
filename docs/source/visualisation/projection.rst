@@ -403,6 +403,23 @@ This will likely look very similar to the image that you make with the default
 ``backend="fast"``, but will have a well-converged distribution at any resolution
 level.
 
+Several fields at once
+----------------------
+
+``project`` can also be a list of fields. They are deposited together, sharing the
+kernel evaluations, and a list with one result per field is returned, each with its
+own units:
+
+.. code-block:: python
+
+   mass_map, temperature_map = project_gas(
+       data,
+       resolution=1024,
+       project=["masses", "temperatures"],
+   )
+
+This gives the same results as one call per field, in less time.
+
 Lower-level API
 ---------------
 
@@ -455,11 +472,12 @@ inputs are dimensionless). Then you may use the functions as follows:
 to re-scale this back to your original dimensions to get it in the correct units,
 and do not forget that it now represents the smoothed quantity per surface area.
 
-The ``"fast"`` backend can deposit several fields at once, evaluating the kernel only
-once per pixel for all of them. Pass ``m`` as an array of shape
+All backends can deposit several fields at once: pass ``m`` as an array of shape
 ``[number_of_fields, number_of_particles]`` (for example
 ``m=np.stack([masses, luminosities])``) and ``out`` will have shape
-``[number_of_fields, res, res]``.
+``[number_of_fields, res, res]``. Apart from ``"nested"`` and ``"gpu"``, which deposit
+the fields one at a time, the kernel is then evaluated only once per pixel for all of
+the fields.
 
 If the optional arguments ``box_x`` and ``box_y`` are provided, they should
 contain the simulation box size in the same re-scaled coordinates as ``x`` and

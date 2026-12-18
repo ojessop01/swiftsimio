@@ -9,6 +9,87 @@ from swiftsimio.accelerated import jit, NUM_THREADS, prange
 from swiftsimio.visualisation.slice_backends.sph import kernel, kernel_gamma
 
 
+def scatter(
+    x: np.float64,
+    y: np.float64,
+    z: np.float64,
+    m: np.float32,
+    h: np.float32,
+    res: int,
+    box_x: np.float64 = 0.0,
+    box_y: np.float64 = 0.0,
+    box_z: np.float64 = 0.0,
+) -> np.ndarray:
+    """
+    Create a weighted voxel grid.
+
+    Computes contributions to a voxel grid from particles with positions
+    (`x`,`y`,`z`) with smoothing lengths `h` weighted by quantities `m`.
+    This includes periodic boundary effects.
+
+    Parameters
+    ----------
+    x : np.ndarray[np.float64]
+        Array of x-positions of the particles. Must be bounded by [0, 1].
+
+    y : np.ndarray[np.float64]
+        Array of y-positions of the particles. Must be bounded by [0, 1].
+
+    z : np.ndarray[np.float64]
+        Array of z-positions of the particles. Must be bounded by [0, 1].
+
+    m : np.ndarray[np.float32]
+        Array of masses (or otherwise weights) of the particles.
+        Several fields can be deposited at once by passing an array of shape (fields,
+        particles).
+
+    h : np.ndarray[np.float32]
+        Array of smoothing lengths of the particles.
+
+    res : int
+        The number of voxels along one axis, i.e. this returns a cube
+        of res * res * res.
+
+    box_x : np.float64
+        Box size in x, in the same rescaled length units as x, y and z.
+        Used for periodic wrapping.
+
+    box_y : np.float64
+        Box size in y, in the same rescaled length units as x, y and z.
+        Used for periodic wrapping.
+
+    box_z : np.float64
+        Box size in z, in the same rescaled length units as x, y and z.
+        Used for periodic wrapping.
+
+    Returns
+    -------
+    np.ndarray[np.float32, np.float32, np.float32]
+        Voxel grid of quantity.
+        If ``m`` has several fields, the grids of all fields are stacked along a new
+        first axis.
+
+    See Also
+    --------
+    scatter_parallel
+        Parallel implementation of this function.
+
+    slice_scatter
+        Create scatter plot of a slice of data.
+
+    slice_scatter_parallel
+        Create scatter plot of a slice of data in parallel.
+
+    Notes
+    -----
+    Explicitly defining the types in this function allows for a 25-50% performance
+    improvement. In our testing, using numpy floats and integers is also an improvement
+    over using the numba np.ones.
+    """
+    image = _scatter(x, y, z, np.atleast_2d(m), h, res, box_x, box_y, box_z)
+    return image if np.ndim(m) > 1 else image[0]
+
+
 @jit(nopython=True, fastmath=True)
 def _scatter(
     x: np.float64,
@@ -65,6 +146,7 @@ def _scatter(
     for particle, (x_pos_original, y_pos_original, z_pos_original, hsml) in enumerate(
         zip(x, y, z, h)
     ):
+        first_mass = m[0, particle]
         # loop over periodic copies of the particle
         for xshift in range(xshift_min, xshift_max):
             for yshift in range(yshift_min, yshift_max):
@@ -157,16 +239,102 @@ def _scatter(
                                         distance_x_2 + distance_y_2 + distance_z_2
                                     )
 
-                                    kernel_column[cell_z] = kernel(r, kernel_width)
+                                    kernel_eval = kernel(r, kernel_width)
+                                    kernel_column[cell_z] = kernel_eval
+                                    image[0, cell_x, cell_y, cell_z] += (
+                                        first_mass * kernel_eval
+                                    )
 
-                                for field in range(number_of_fields):
-                                    mass = m[field, particle]
+                                # the other fields reuse the kernel values
+                                for field in range(1, number_of_fields):
+                                    field_mass = m[field, particle]
                                     for cell_z in range(first_cell_z, last_cell_z):
                                         image[field, cell_x, cell_y, cell_z] += (
-                                            mass * kernel_column[cell_z]
+                                            field_mass * kernel_column[cell_z]
                                         )
 
     return image
+
+
+def scatter_parallel(
+    x: np.float64,
+    y: np.float64,
+    z: np.float64,
+    m: np.float32,
+    h: np.float32,
+    res: int,
+    box_x: np.float64 = 0.0,
+    box_y: np.float64 = 0.0,
+    box_z: np.float64 = 0.0,
+) -> np.ndarray:
+    """
+    Parallel implementation of scatter.
+
+    Compute contributions to a voxel grid from particles with positions
+    (`x`,`y`,`z`) with smoothing lengths `h` weighted by quantities `m`.
+    This ignores boundary effects.
+
+    Parameters
+    ----------
+    x : np.array of np.float64
+        Array of x-positions of the particles. Must be bounded by [0, 1].
+
+    y : np.array of np.float64
+        Array of y-positions of the particles. Must be bounded by [0, 1].
+
+    z : np.array of np.float64
+        Array of z-positions of the particles. Must be bounded by [0, 1].
+
+    m : np.array of np.float32
+        Array of masses (or otherwise weights) of the particles.
+        Several fields can be deposited at once by passing an array of shape (fields,
+        particles).
+
+    h : np.array of np.float32
+        Array of smoothing lengths of the particles.
+
+    res : int
+        The number of voxels along one axis, i.e. this returns a cube
+        of res * res * res.
+
+    box_x : np.float64
+        Box size in x, in the same rescaled length units as x, y and z.
+        Used for periodic wrapping.
+
+    box_y : np.float64
+        Box size in y, in the same rescaled length units as x, y and z.
+        Used for periodic wrapping.
+
+    box_z : np.float64
+        Box size in z, in the same rescaled length units as x, y and z.
+        Used for periodic wrapping.
+
+    Returns
+    -------
+    np.ndarray of np.float32
+        Voxel grid of quantity.
+        If ``m`` has several fields, the grids of all fields are stacked along a new
+        first axis.
+
+    See Also
+    --------
+    scatter
+        Create voxel grid of quantity.
+
+    slice_scatter
+        Create scatter plot of a slice of data.
+
+    slice_scatter_parallel
+        Create scatter plot of a slice of data in parallel.
+
+    Notes
+    -----
+    Explicitly defining the types in this function allows
+    for a 25-50% performance improvement. In our testing, using numpy
+    floats and integers is also an improvement over using the numba np.ones.
+    """
+    image = _scatter_parallel(x, y, z, np.atleast_2d(m), h, res, box_x, box_y, box_z)
+    return image if np.ndim(m) > 1 else image[0]
 
 
 @jit(nopython=True, fastmath=True, parallel=True)
@@ -216,163 +384,3 @@ def _scatter_parallel(
         )
 
     return output
-
-
-def scatter(
-    x: np.float64,
-    y: np.float64,
-    z: np.float64,
-    m: np.float32,
-    h: np.float32,
-    res: int,
-    box_x: np.float64 = 0.0,
-    box_y: np.float64 = 0.0,
-    box_z: np.float64 = 0.0,
-) -> np.ndarray:
-    """
-    Create a weighted voxel grid.
-
-    Computes contributions to a voxel grid from particles with positions
-    (`x`,`y`,`z`) with smoothing lengths `h` weighted by quantities `m`.
-    This includes periodic boundary effects.
-
-    Parameters
-    ----------
-    x : np.ndarray[np.float64]
-        Array of x-positions of the particles. Must be bounded by [0, 1].
-
-    y : np.ndarray[np.float64]
-        Array of y-positions of the particles. Must be bounded by [0, 1].
-
-    z : np.ndarray[np.float64]
-        Array of z-positions of the particles. Must be bounded by [0, 1].
-
-    m : np.ndarray[np.float32]
-        Array of masses (or otherwise weights) of the particles. Several fields can
-        be deposited at once by passing an array of shape (fields, particles); the
-        kernel is then evaluated once per voxel for all of them.
-
-    h : np.ndarray[np.float32]
-        Array of smoothing lengths of the particles.
-
-    res : int
-        The number of voxels along one axis, i.e. this returns a cube
-        of res * res * res.
-
-    box_x : np.float64
-        Box size in x, in the same rescaled length units as x, y and z.
-        Used for periodic wrapping.
-
-    box_y : np.float64
-        Box size in y, in the same rescaled length units as x, y and z.
-        Used for periodic wrapping.
-
-    box_z : np.float64
-        Box size in z, in the same rescaled length units as x, y and z.
-        Used for periodic wrapping.
-
-    Returns
-    -------
-    np.ndarray[np.float32, np.float32, np.float32]
-        Voxel grid of quantity, of shape (res, res, res), or
-        (fields, res, res, res) if ``m`` has several fields.
-
-    See Also
-    --------
-    scatter_parallel
-        Parallel implementation of this function.
-
-    slice_scatter
-        Create scatter plot of a slice of data.
-
-    slice_scatter_parallel
-        Create scatter plot of a slice of data in parallel.
-
-    Notes
-    -----
-    Explicitly defining the types in this function allows for a 25-50% performance
-    improvement. In our testing, using numpy floats and integers is also an improvement
-    over using the numba np.ones.
-    """
-    image = _scatter(x, y, z, np.atleast_2d(m), h, res, box_x, box_y, box_z)
-    return image if np.ndim(m) > 1 else image[0]
-
-
-def scatter_parallel(
-    x: np.float64,
-    y: np.float64,
-    z: np.float64,
-    m: np.float32,
-    h: np.float32,
-    res: int,
-    box_x: np.float64 = 0.0,
-    box_y: np.float64 = 0.0,
-    box_z: np.float64 = 0.0,
-) -> np.ndarray:
-    """
-    Parallel implementation of scatter.
-
-    Compute contributions to a voxel grid from particles with positions
-    (`x`,`y`,`z`) with smoothing lengths `h` weighted by quantities `m`.
-    This ignores boundary effects.
-
-    Parameters
-    ----------
-    x : np.array of np.float64
-        Array of x-positions of the particles. Must be bounded by [0, 1].
-
-    y : np.array of np.float64
-        Array of y-positions of the particles. Must be bounded by [0, 1].
-
-    z : np.array of np.float64
-        Array of z-positions of the particles. Must be bounded by [0, 1].
-
-    m : np.array of np.float32
-        Array of masses (or otherwise weights) of the particles. Several fields can
-        be deposited at once by passing an array of shape (fields, particles); the
-        kernel is then evaluated once per voxel for all of them.
-
-    h : np.array of np.float32
-        Array of smoothing lengths of the particles.
-
-    res : int
-        The number of voxels along one axis, i.e. this returns a cube
-        of res * res * res.
-
-    box_x : np.float64
-        Box size in x, in the same rescaled length units as x, y and z.
-        Used for periodic wrapping.
-
-    box_y : np.float64
-        Box size in y, in the same rescaled length units as x, y and z.
-        Used for periodic wrapping.
-
-    box_z : np.float64
-        Box size in z, in the same rescaled length units as x, y and z.
-        Used for periodic wrapping.
-
-    Returns
-    -------
-    np.ndarray of np.float32
-        Voxel grid of quantity, of shape (res, res, res), or
-        (fields, res, res, res) if ``m`` has several fields.
-
-    See Also
-    --------
-    scatter
-        Create voxel grid of quantity.
-
-    slice_scatter
-        Create scatter plot of a slice of data.
-
-    slice_scatter_parallel
-        Create scatter plot of a slice of data in parallel.
-
-    Notes
-    -----
-    Explicitly defining the types in this function allows
-    for a 25-50% performance improvement. In our testing, using numpy
-    floats and integers is also an improvement over using the numba np.ones.
-    """
-    image = _scatter_parallel(x, y, z, np.atleast_2d(m), h, res, box_x, box_y, box_z)
-    return image if np.ndim(m) > 1 else image[0]
