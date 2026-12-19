@@ -51,7 +51,7 @@ def scatter(
     m : np.ndarray[np.float32]
         Array of masses (or otherwise weights) of the particles.
         Several fields can be deposited at once by passing an array of shape (fields,
-        particles).
+        particles), which evaluates the kernel only once for all of them.
 
     h : np.ndarray[np.float32]
         Array of smoothing lengths of the particles.
@@ -72,8 +72,8 @@ def scatter(
     -------
     np.ndarray[np.float32, np.float32, np.float32]
         Pixel grid of quantity.
-        If ``m`` has several fields, the grids of all fields are stacked along a new
-        first axis.
+        If ``m`` has several fields, there is one grid per field along a new first
+        axis.
 
     See Also
     --------
@@ -88,8 +88,9 @@ def scatter(
 
     Uses 4x the number of sampling points as in scatter in ``subsampled.py``.
     """
-    image = _scatter(x, y, np.atleast_2d(m), h, res, box_x, box_y)
-    return image if np.ndim(m) > 1 else image[0]
+    if np.ndim(m) == 1:
+        return _scatter(x, y, m[np.newaxis], h, res, box_x, box_y)[0]
+    return _scatter(x, y, m, h, res, box_x, box_y, True)
 
 
 @jit(nopython=True, fastmath=True)
@@ -101,11 +102,20 @@ def _scatter(
     res: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
+    several_fields: bool = False,
 ) -> np.ndarray:
-    """Implement :func:`scatter` for weights ``m`` of shape (fields, particles)."""
+    """
+    Implement :func:`scatter` for weights ``m`` of shape (fields, particles).
+
+    The first field is deposited exactly as a single field would be. The other
+    fields are only deposited if ``several_fields`` is ``True``. When it is left
+    out, numba removes that code, so a single field is as fast as before.
+    """
     # Output array for our image
     number_of_fields = m.shape[0]
-    image = np.zeros((number_of_fields, res, res), dtype=np.float64)
+    images = np.zeros((number_of_fields, res, res), dtype=np.float64)
+    # the first field is deposited as a single field would be
+    image = images[0]
     maximal_array_index = np.int32(res) - 1
 
     # Change that integer to a float, we know that our x, y are bounded
@@ -163,6 +173,7 @@ def _scatter(
         yshift_max = int(np.ceil(1 / box_y) + 1)  # tile the box to cover [0, 1]
 
     for particle, (x_pos_original, y_pos_original, hsml) in enumerate(zip(x, y, h)):
+        mass = m[0, particle]
         # loop over periodic copies of this particle
         for xshift in range(xshift_min, xshift_max):
             for yshift in range(yshift_min, yshift_max):
@@ -175,6 +186,7 @@ def _scatter(
                 particle_cell_y = np.int32(np.floor(float_res * y_pos))
 
                 # SWIFT stores hsml as the FWHM.
+                float_mass = np.float64(mass)
                 kernel_width = np.float64(kernel_gamma * hsml)
 
                 # The number of cells that this kernel spans
@@ -216,10 +228,14 @@ def _scatter(
                         and particle_cell_y <= maximal_array_index
                     ):
                         # Very simple case - no overlaps.
-                        for field in range(number_of_fields):
-                            image[field, particle_cell_x, particle_cell_y] += (
-                                m[field, particle] * inverse_cell_area
-                            )
+                        image[particle_cell_x, particle_cell_y] += (
+                            mass * inverse_cell_area
+                        )
+                        if several_fields:
+                            for field in range(1, number_of_fields):
+                                images[field, particle_cell_x, particle_cell_y] += (
+                                    m[field, particle] * inverse_cell_area
+                                )
                     else:
                         # Use pre-calculated kernel with a basic dither to lay down
                         # overlap
@@ -262,13 +278,18 @@ def _scatter(
                                     and pixel_y >= 0
                                     and pixel_y <= maximal_array_index
                                 ):
-                                    for field in range(number_of_fields):
-                                        image[field, pixel_x, pixel_y] += (
-                                            np.float64(m[field, particle])
-                                            * dithered_kernel[
-                                                x_dither_cell, y_dither_cell
-                                            ]
-                                        )
+                                    image[pixel_x, pixel_y] += (
+                                        float_mass
+                                        * dithered_kernel[x_dither_cell, y_dither_cell]
+                                    )
+                                    if several_fields:
+                                        for field in range(1, number_of_fields):
+                                            images[field, pixel_x, pixel_y] += (
+                                                np.float64(m[field, particle])
+                                                * dithered_kernel[
+                                                    x_dither_cell, y_dither_cell
+                                                ]
+                                            )
 
                 else:
                     # The number of times each pixel is subsampled.
@@ -335,14 +356,20 @@ def _scatter(
                                     r = np.sqrt(distance_x_2 + distance_y_2)
                                     kernel_eval += kernel(r, kernel_width)
 
-                            for field in range(number_of_fields):
-                                image[field, cell_x, cell_y] += (
-                                    np.float64(m[field, particle])
-                                    * kernel_eval
-                                    * inv_float_subsample_factor_square
-                                )
+                            image[cell_x, cell_y] += (
+                                float_mass
+                                * kernel_eval
+                                * inv_float_subsample_factor_square
+                            )
+                            if several_fields:
+                                for field in range(1, number_of_fields):
+                                    images[field, cell_x, cell_y] += (
+                                        np.float64(m[field, particle])
+                                        * kernel_eval
+                                        * inv_float_subsample_factor_square
+                                    )
 
-    return image
+    return images
 
 
 def scatter_parallel(
@@ -373,7 +400,7 @@ def scatter_parallel(
     m : np.ndarray[np.float32]
         Array of masses (or otherwise weights) of the particles.
         Several fields can be deposited at once by passing an array of shape (fields,
-        particles).
+        particles), which evaluates the kernel only once for all of them.
 
     h : np.ndarray[np.float32]
         Array of smoothing lengths of the particles.
@@ -394,8 +421,8 @@ def scatter_parallel(
     -------
     np.ndarray[np.float32, np.float32, np.float32]
         Pixel grid of quantity.
-        If ``m`` has several fields, the grids of all fields are stacked along a new
-        first axis.
+        If ``m`` has several fields, there is one grid per field along a new first
+        axis.
 
     See Also
     --------
@@ -410,8 +437,9 @@ def scatter_parallel(
 
     Uses 4x the number of sampling points as in scatter_parallel in ``subsampled.py``.
     """
-    image = _scatter_parallel(x, y, np.atleast_2d(m), h, res, box_x, box_y)
-    return image if np.ndim(m) > 1 else image[0]
+    if np.ndim(m) == 1:
+        return _scatter_parallel(x, y, m[np.newaxis], h, res, box_x, box_y)[0]
+    return _scatter_parallel(x, y, m, h, res, box_x, box_y, True)
 
 
 @jit(nopython=True, fastmath=True, parallel=True)
@@ -423,8 +451,15 @@ def _scatter_parallel(
     res: int,
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
+    several_fields: bool = False,
 ) -> np.ndarray:
-    """Implement :func:`scatter_parallel` for weights ``m`` of shape (fields, particles)."""
+    """
+    Implement :func:`scatter_parallel` for weights ``m`` of shape (fields, particles).
+
+    The first field is deposited exactly as a single field would be. The other
+    fields are only deposited if ``several_fields`` is ``True``. When it is left
+    out, numba removes that code, so a single field is as fast as before.
+    """
     # Same as scatter, but executes in parallel! This is actually trivial,
     # we just make NUM_THREADS images and add them together at the end.
 
@@ -453,6 +488,7 @@ def _scatter_parallel(
             res=res,
             box_x=box_x,
             box_y=box_y,
+            several_fields=several_fields,
         )
 
     return output

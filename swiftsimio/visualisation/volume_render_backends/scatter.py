@@ -41,7 +41,7 @@ def scatter(
     m : np.ndarray[np.float32]
         Array of masses (or otherwise weights) of the particles.
         Several fields can be deposited at once by passing an array of shape (fields,
-        particles).
+        particles), which evaluates the kernel only once for all of them.
 
     h : np.ndarray[np.float32]
         Array of smoothing lengths of the particles.
@@ -66,8 +66,8 @@ def scatter(
     -------
     np.ndarray[np.float32, np.float32, np.float32]
         Voxel grid of quantity.
-        If ``m`` has several fields, the grids of all fields are stacked along a new
-        first axis.
+        If ``m`` has several fields, there is one grid per field along a new first
+        axis.
 
     See Also
     --------
@@ -107,15 +107,16 @@ def _scatter(
     """
     Implement :func:`scatter` for weights ``m`` of shape (fields, particles).
 
-    The first field is deposited as a single field would be. The code for the other
-    fields only runs if ``several_fields`` is ``True``; when it is left out, numba
-    removes that code, so one field is exactly as fast as before.
+    The first field is deposited exactly as a single field would be. The other
+    fields are only deposited if ``several_fields`` is ``True``. When it is left
+    out, numba removes that code, so a single field is as fast as before.
     """
     # Output np.array for our image
     number_of_fields = m.shape[0]
-    image = np.zeros((number_of_fields, res, res, res), dtype=np.float32)
-    first_image = image[0]
-    # Kernel values along one column of voxels, shared by all of the fields
+    images = np.zeros((number_of_fields, res, res, res), dtype=np.float32)
+    # the first field is deposited as a single field would be
+    image = images[0]
+    # kernel values along one column of voxels, shared by the other fields
     kernel_column = np.zeros(res, dtype=np.float32)
     maximal_array_index = np.int32(res) - 1
 
@@ -155,7 +156,7 @@ def _scatter(
     for particle, (x_pos_original, y_pos_original, z_pos_original, hsml) in enumerate(
         zip(x, y, z, h)
     ):
-        first_mass = m[0, particle]
+        mass = m[0, particle]
         # loop over periodic copies of the particle
         for xshift in range(xshift_min, xshift_max):
             for yshift in range(yshift_min, yshift_max):
@@ -197,12 +198,12 @@ def _scatter(
                             and particle_cell_z >= 0
                             and particle_cell_z <= maximal_array_index
                         ):
-                            first_image[
+                            image[
                                 particle_cell_x, particle_cell_y, particle_cell_z
-                            ] += first_mass * inverse_cell_volume
+                            ] += mass * inverse_cell_volume
                             if several_fields:
                                 for field in range(1, number_of_fields):
-                                    image[
+                                    images[
                                         field,
                                         particle_cell_x,
                                         particle_cell_y,
@@ -254,9 +255,7 @@ def _scatter(
 
                                     kernel_eval = kernel(r, kernel_width)
 
-                                    first_image[cell_x, cell_y, cell_z] += (
-                                        first_mass * kernel_eval
-                                    )
+                                    image[cell_x, cell_y, cell_z] += mass * kernel_eval
                                     if several_fields:
                                         kernel_column[cell_z] = kernel_eval
 
@@ -265,11 +264,11 @@ def _scatter(
                                     for field in range(1, number_of_fields):
                                         field_mass = m[field, particle]
                                         for cell_z in range(first_cell_z, last_cell_z):
-                                            image[field, cell_x, cell_y, cell_z] += (
+                                            images[field, cell_x, cell_y, cell_z] += (
                                                 field_mass * kernel_column[cell_z]
                                             )
 
-    return image
+    return images
 
 
 def scatter_parallel(
@@ -304,7 +303,7 @@ def scatter_parallel(
     m : np.array of np.float32
         Array of masses (or otherwise weights) of the particles.
         Several fields can be deposited at once by passing an array of shape (fields,
-        particles).
+        particles), which evaluates the kernel only once for all of them.
 
     h : np.array of np.float32
         Array of smoothing lengths of the particles.
@@ -329,8 +328,8 @@ def scatter_parallel(
     -------
     np.ndarray of np.float32
         Voxel grid of quantity.
-        If ``m`` has several fields, the grids of all fields are stacked along a new
-        first axis.
+        If ``m`` has several fields, there is one grid per field along a new first
+        axis.
 
     See Also
     --------
@@ -370,9 +369,9 @@ def _scatter_parallel(
     """
     Implement :func:`scatter_parallel` for weights ``m`` of shape (fields, particles).
 
-    The first field is deposited as a single field would be. The code for the other
-    fields only runs if ``several_fields`` is ``True``; when it is left out, numba
-    removes that code, so one field is exactly as fast as before.
+    The first field is deposited exactly as a single field would be. The other
+    fields are only deposited if ``several_fields`` is ``True``. When it is left
+    out, numba removes that code, so a single field is as fast as before.
     """
     # Same as scatter, but executes in parallel! This is actually trivial,
     # we just make NUM_THREADS images and add them together at the end.

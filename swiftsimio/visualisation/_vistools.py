@@ -267,7 +267,8 @@ def backend_strip_and_restore_cosmo_and_units(
         cosmo_array
             The result with cosmology metadata reattached.
         """
-        fields = kwargs["m"] if isinstance(kwargs["m"], list) else [kwargs["m"]]
+        several_fields = isinstance(kwargs["m"], list)
+        fields = kwargs["m"] if several_fields else [kwargs["m"]]
         # The rescaled coordinates are the same comoving or physical, so the fields
         # share one deposit; each field is normalised in its own frame below.
         comoving = getattr(fields[0], "comoving", None)
@@ -314,11 +315,11 @@ def backend_strip_and_restore_cosmo_and_units(
             )
 
         stripped_kwargs = {k: strip(v) for k, v in kwargs.items()}
-        if isinstance(kwargs["m"], list):
-            # several fields are deposited in one call, one grid per field
+        if several_fields:
+            # the fields are deposited in one call, which returns one grid per field
             stripped_kwargs["m"] = np.stack([strip(field) for field in fields])
         images = backend_func(*args, **stripped_kwargs)
-        if not isinstance(kwargs["m"], list):
+        if not several_fields:
             images = [images]
         images = [
             _copy_cosmo_array_attributes(
@@ -327,6 +328,6 @@ def backend_strip_and_restore_cosmo_and_units(
             / field_norm(field)
             for field, image in zip(fields, images)
         ]
-        return images if isinstance(kwargs["m"], list) else images[0]
+        return images if several_fields else images[0]
 
     return wrapper
