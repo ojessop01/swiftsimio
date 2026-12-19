@@ -86,8 +86,9 @@ def scatter(
     improvement. In our testing, using numpy floats and integers is also an improvement
     over using the numba np.ones.
     """
-    image = _scatter(x, y, z, np.atleast_2d(m), h, res, box_x, box_y, box_z)
-    return image if np.ndim(m) > 1 else image[0]
+    if np.ndim(m) == 1:
+        return _scatter(x, y, z, m[np.newaxis], h, res, box_x, box_y, box_z)[0]
+    return _scatter(x, y, z, m, h, res, box_x, box_y, box_z, True)
 
 
 @jit(nopython=True, fastmath=True)
@@ -101,11 +102,19 @@ def _scatter(
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
     box_z: np.float64 = 0.0,
+    several_fields: bool = False,
 ) -> np.ndarray:
-    """Implement :func:`scatter` for weights ``m`` of shape (fields, particles)."""
+    """
+    Implement :func:`scatter` for weights ``m`` of shape (fields, particles).
+
+    The first field is deposited as a single field would be. The code for the other
+    fields only runs if ``several_fields`` is ``True``; when it is left out, numba
+    removes that code, so one field is exactly as fast as before.
+    """
     # Output np.array for our image
     number_of_fields = m.shape[0]
     image = np.zeros((number_of_fields, res, res, res), dtype=np.float32)
+    first_image = image[0]
     # Kernel values along one column of voxels, shared by all of the fields
     kernel_column = np.zeros(res, dtype=np.float32)
     maximal_array_index = np.int32(res) - 1
@@ -188,13 +197,17 @@ def _scatter(
                             and particle_cell_z >= 0
                             and particle_cell_z <= maximal_array_index
                         ):
-                            for field in range(number_of_fields):
-                                image[
-                                    field,
-                                    particle_cell_x,
-                                    particle_cell_y,
-                                    particle_cell_z,
-                                ] += m[field, particle] * inverse_cell_volume
+                            first_image[
+                                particle_cell_x, particle_cell_y, particle_cell_z
+                            ] += first_mass * inverse_cell_volume
+                            if several_fields:
+                                for field in range(1, number_of_fields):
+                                    image[
+                                        field,
+                                        particle_cell_x,
+                                        particle_cell_y,
+                                        particle_cell_z,
+                                    ] += m[field, particle] * inverse_cell_volume
                     else:
                         first_cell_z = max(0, particle_cell_z - cells_spanned)
                         last_cell_z = min(
@@ -240,18 +253,21 @@ def _scatter(
                                     )
 
                                     kernel_eval = kernel(r, kernel_width)
-                                    kernel_column[cell_z] = kernel_eval
-                                    image[0, cell_x, cell_y, cell_z] += (
+
+                                    first_image[cell_x, cell_y, cell_z] += (
                                         first_mass * kernel_eval
                                     )
+                                    if several_fields:
+                                        kernel_column[cell_z] = kernel_eval
 
-                                # the other fields reuse the kernel values
-                                for field in range(1, number_of_fields):
-                                    field_mass = m[field, particle]
-                                    for cell_z in range(first_cell_z, last_cell_z):
-                                        image[field, cell_x, cell_y, cell_z] += (
-                                            field_mass * kernel_column[cell_z]
-                                        )
+                                if several_fields:
+                                    # the other fields reuse the kernel values
+                                    for field in range(1, number_of_fields):
+                                        field_mass = m[field, particle]
+                                        for cell_z in range(first_cell_z, last_cell_z):
+                                            image[field, cell_x, cell_y, cell_z] += (
+                                                field_mass * kernel_column[cell_z]
+                                            )
 
     return image
 
@@ -333,8 +349,9 @@ def scatter_parallel(
     for a 25-50% performance improvement. In our testing, using numpy
     floats and integers is also an improvement over using the numba np.ones.
     """
-    image = _scatter_parallel(x, y, z, np.atleast_2d(m), h, res, box_x, box_y, box_z)
-    return image if np.ndim(m) > 1 else image[0]
+    if np.ndim(m) == 1:
+        return _scatter_parallel(x, y, z, m[np.newaxis], h, res, box_x, box_y, box_z)[0]
+    return _scatter_parallel(x, y, z, m, h, res, box_x, box_y, box_z, True)
 
 
 @jit(nopython=True, fastmath=True, parallel=True)
@@ -348,8 +365,15 @@ def _scatter_parallel(
     box_x: np.float64 = 0.0,
     box_y: np.float64 = 0.0,
     box_z: np.float64 = 0.0,
+    several_fields: bool = False,
 ) -> np.ndarray:
-    """Implement :func:`scatter_parallel` for weights ``m`` of shape (fields, particles)."""
+    """
+    Implement :func:`scatter_parallel` for weights ``m`` of shape (fields, particles).
+
+    The first field is deposited as a single field would be. The code for the other
+    fields only runs if ``several_fields`` is ``True``; when it is left out, numba
+    removes that code, so one field is exactly as fast as before.
+    """
     # Same as scatter, but executes in parallel! This is actually trivial,
     # we just make NUM_THREADS images and add them together at the end.
 
@@ -381,6 +405,7 @@ def _scatter_parallel(
             box_x=box_x,
             box_y=box_y,
             box_z=box_z,
+            several_fields=several_fields,
         )
 
     return output
