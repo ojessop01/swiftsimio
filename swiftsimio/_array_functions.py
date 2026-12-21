@@ -923,6 +923,8 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
         If the input arrays cannot be coerced to a consistent state of ``comoving``.
     """
     _default_cm: bool = kwargs.pop("_default_cm", True)
+    # out will be overwritten, don't replace it with a converted copy
+    out = {"out": kwargs.pop("out")} if "out" in kwargs else {}
     # test isinstance(arg, cosmo_array) instead of hasattr(arg, "comoving"):
     # _AHelper.comoving -> _AHelper can cause problems
     cms = [
@@ -999,7 +1001,7 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
         ret_comp = None
     return {
         "args": args,
-        "kwargs": kwargs,
+        "kwargs": kwargs | out,
         "cfs": cfs,
         "kw_cfs": kw_cfs,
         "comoving": ret_cm,
