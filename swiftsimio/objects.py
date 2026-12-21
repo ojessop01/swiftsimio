@@ -890,7 +890,17 @@ class cosmo_factor:
             a_factor_match = True
         else:
             a_factor_match = False
-        return scale_factor_match and a_factor_match
+        if self.expr is None or b.expr is None:
+            expr_match = self.expr is b.expr
+        else:
+            # Any two exponents give the same a_factor at a=1, so compare elsewhere.
+            # Avoid self.expr == b.expr because sympy has a**1 != a**1.0.
+            expr_match = bool(
+                np.isclose(
+                    float(self.expr.subs(a, 0.5)), float(b.expr.subs(a, 0.5)), rtol=1e-6
+                )
+            )
+        return scale_factor_match and a_factor_match and expr_match
 
     def __ne__(self, b: object) -> bool:
         """

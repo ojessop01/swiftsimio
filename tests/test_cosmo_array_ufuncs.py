@@ -182,6 +182,27 @@ class TestCopyFuncs:
         assert arr.compatible_with_physical()
 
 
+class TestCosmoFactorComparison:
+    """Test comparison of cosmo_factors."""
+
+    @pytest.mark.parametrize("scale_factor", (0.5, 1.0, None))
+    def test_equality(self, scale_factor):
+        """Check that equality depends on the exponent, whatever the scale factor."""
+        cf = cosmo_factor(a**1, scale_factor)
+        assert cf == cosmo_factor(a**1.0, scale_factor)
+        assert cf == cosmo_factor((a**2) ** 0.5, scale_factor)
+        assert cf != cosmo_factor(a**2, scale_factor)
+        assert cf != cosmo_factor(a**0, scale_factor)
+        assert cf != cosmo_factor(None, scale_factor)
+
+    def test_mismatch_raises_at_redshift_zero(self):
+        """Check that we don't combine arrays that scale differently at ``a=1``."""
+        x = cosmo_array([1], u.Mpc, comoving=True, scale_factor=1.0, scale_exponent=1)
+        y = cosmo_array([1], u.Mpc, comoving=True, scale_factor=1.0, scale_exponent=2)
+        with pytest.raises(ValueError, match="cosmo_factors that differ"):
+            x + y
+
+
 class TestCheckUfuncCoverage:
     """Check that we've wrapped all functions that unyt wraps."""
 
