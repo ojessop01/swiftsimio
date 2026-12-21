@@ -755,7 +755,10 @@ class SWIFTSnapshotWriter(object):
                 number_of_particles[_ptype_str_to_int(number)] = getattr(
                     self, name
                 ).n_part
-                mass_table[_ptype_str_to_int(number)] = getattr(self, name).masses[0]
+                masses = getattr(self, name).masses
+                # 0 means that particles have individual masses
+                if np.all(masses == masses[0]):
+                    mass_table[_ptype_str_to_int(number)] = masses[0]
 
         attrs = {
             "BoxSize": self.boxsize,
