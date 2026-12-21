@@ -2,6 +2,7 @@
 
 from swiftsimio.visualisation.rotation import rotation_matrix_from_vector
 import numpy as np
+import pytest
 
 
 def test_basic_rotation_with_vector():
@@ -21,3 +22,17 @@ def test_basic_rotation_with_vector():
             expected_vector[index] = 1.0
 
             assert np.isclose(expected_vector, rotated_vector).all()
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("axis", ("x", "y", "z"))
+@pytest.mark.parametrize("sign", (1, -1))
+def test_rotation_with_vector_parallel_to_axis(axis, sign):
+    """Check that we get a rotation if the vector is already along the axis."""
+    expected_vector = np.array([axis == "x", axis == "y", axis == "z"], dtype=float)
+    test_vector = sign * expected_vector
+    rotation_matrix = rotation_matrix_from_vector(test_vector, axis)
+    assert np.allclose(np.matmul(rotation_matrix, test_vector), expected_vector)
+    assert np.isclose(np.linalg.det(rotation_matrix), 1)  # -1 for a reflection
+    if sign == 1:
+        assert np.allclose(rotation_matrix, np.identity(3))
