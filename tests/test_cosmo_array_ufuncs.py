@@ -544,6 +544,20 @@ class TestCosmoArrayUfuncs:
         ):
             np.copysign(inp1, inp2)
 
+    def test_compression_preserved(self):
+        """Check that the compression attribute is passed through unmodified."""
+        inp = cosmo_array(
+            [1, 2],
+            u.kpc,
+            comoving=False,
+            scale_factor=0.5,
+            scale_exponent=1,
+            compression="FMantissa9",
+        )
+        assert np.negative(inp).compression == "FMantissa9"
+        assert (inp + inp).compression == "FMantissa9"
+        assert np.concatenate((inp, inp)).compression == "FMantissa9"
+
     def test_arctan2_ufunc(self):
         """Test the _arctan2_cosmo_factor wrapper."""
         inp = cosmo_array(
