@@ -328,6 +328,18 @@ class TestCosmoArrayInit:
         assert hasattr(arr, "comoving") and arr.comoving is False
         assert hasattr(arr, "valid_transform") and arr.valid_transform is vt
 
+    @pytest.mark.parametrize("comoving", (True, False))
+    def test_init_does_not_modify_input(self, comoving):
+        """Check that converting to comoving or physical leaves the input unchanged."""
+        inp = cosmo_array(
+            [1.0, 2.0], u.Mpc, comoving=comoving, scale_factor=0.5, scale_exponent=1
+        )
+        arr = cosmo_array(inp, comoving=not comoving)
+        assert arr.comoving is not comoving
+        assert np.allclose(arr.to_value(u.Mpc), [0.5, 1.0] if comoving else [2.0, 4.0])
+        assert inp.comoving is comoving
+        assert np.allclose(inp.to_value(u.Mpc), [1.0, 2.0])
+
     def test_expected_init_failures(self):
         """Test desired failure modes for initialising cosmo_array & cosmo_quantity."""
         for cls, inp in ((cosmo_array, [1]), (cosmo_quantity, 1)):

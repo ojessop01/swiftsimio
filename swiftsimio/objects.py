@@ -1286,10 +1286,9 @@ class cosmo_array(unyt_array):
                 # value across to avoid defaulting to None
                 obj.cosmo_factor = input_array.cosmo_factor
 
-            if comoving is True:
-                obj.convert_to_comoving()
-            elif comoving is False:
-                obj.convert_to_physical()
+            if comoving is not None and obj.comoving is not comoving:
+                # obj is a view of input_array, so make a copy to convert
+                obj = obj.to(comoving=comoving)
             # else is already copied from input_array
 
             # only overwrite valid_transform after transforming so that invalid
