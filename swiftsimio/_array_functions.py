@@ -1887,9 +1887,9 @@ def copyto(  # noqa: ANN202
     if isinstance(src, objects.cosmo_array):
         comoving = getattr(dst, "comoving", None)
         if comoving:
-            src.convert_to_comoving()
+            src = src.to(comoving=True)
         elif comoving is False:
-            src.convert_to_physical()
+            src = src.to(comoving=False)
     unyt_copyto(dst, src, **helper_result["kwargs"])
 
 
@@ -2106,9 +2106,9 @@ def fill_diagonal(a, val, wrap=False):  # noqa numpydoc ignore=GL08
     # must pass a directly here because it's modified in-place
     comoving = getattr(a, "comoving", None)
     if comoving:
-        val.convert_to_comoving()
+        val = val.to(comoving=True)
     elif comoving is False:
-        val.convert_to_physical()
+        val = val.to(comoving=False)
     unyt_fill_diagonal(a, val, **helper_result["kwargs"])
 
 
@@ -2123,9 +2123,9 @@ def place(arr, mask, vals):  # noqa: ANN001, ANN202 numpydoc ignore=GL08
     if isinstance(vals, objects.cosmo_array):
         comoving = getattr(arr, "comoving", None)
         if comoving:
-            vals.convert_to_comoving()
+            vals = vals.to(comoving=True)
         elif comoving is False:
-            vals.convert_to_physical()
+            vals = vals.to(comoving=False)
     unyt_place(arr, mask, vals)
 
 
@@ -2137,9 +2137,9 @@ def put(a, ind, v, mode="raise"):  # noqa: ANN001,ANN202 numpydoc ignore=GL08
     if isinstance(v, objects.cosmo_array):
         comoving = getattr(a, "comoving", None)
         if comoving:
-            v.convert_to_comoving()
+            v = v.to(comoving=True)
         elif comoving is False:
-            v.convert_to_physical()
+            v = v.to(comoving=False)
     unyt_put(a, ind, v, **helper_result["kwargs"])
 
 
@@ -2156,9 +2156,9 @@ def put_along_axis(  # noqa: ANN202
     if isinstance(values, objects.cosmo_array):
         comoving = getattr(arr, "comoving", None)
         if comoving:
-            values.convert_to_comoving()
+            values = values.to(comoving=True)
         elif comoving is False:
-            values.convert_to_physical()
+            values = values.to(comoving=False)
     unyt_put_along_axis(arr, indices, values, axis)
 
 
@@ -2170,9 +2170,9 @@ def putmask(a, mask, values):  # noqa: ANN001,ANN202 numpydoc ignore=GL08
     if isinstance(values, objects.cosmo_array):
         comoving = getattr(a, "comoving", None)
         if comoving:
-            values.convert_to_comoving()
+            values = values.to(comoving=True)
         elif comoving is False:
-            values.convert_to_physical()
+            values = values.to(comoving=False)
     unyt_putmask(a, mask, values)
 
 

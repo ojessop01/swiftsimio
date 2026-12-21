@@ -793,3 +793,26 @@ class TestComovingConversion:
         assert np.allclose(
             result.to_comoving_value(u.kpc), np.array([2001, 4002, 6003])
         )
+
+    @pytest.mark.parametrize(
+        "func",
+        (
+            lambda dst, src: np.copyto(dst, src),
+            lambda dst, src: np.fill_diagonal(dst, src),
+            lambda dst, src: np.place(dst, np.ones((2, 2), dtype=bool), src),
+            lambda dst, src: np.put(dst, np.arange(4), src),
+            lambda dst, src: np.put_along_axis(
+                dst, np.array([[0, 1]] * 2), src, axis=1
+            ),
+            lambda dst, src: np.putmask(dst, np.ones((2, 2), dtype=bool), src),
+        ),
+    )
+    def test_source_array_not_converted(self, func):
+        """Check that only the destination of a copy is modified."""
+        kwargs = dict(units=u.Mpc, scale_factor=0.5, scale_exponent=1)
+        dst = cosmo_array(np.zeros((2, 2)), comoving=False, **kwargs)
+        src = cosmo_array(np.full((2, 2), 4.0), comoving=True, **kwargs)
+        func(dst, src)
+        assert np.allclose(np.diag(dst.to_value(u.Mpc)), 2.0)
+        assert src.comoving is True
+        assert np.allclose(src.to_value(u.Mpc), 4.0)
