@@ -1796,6 +1796,29 @@ class TestProjectionBackends:
         )
         assert (four_px_img > 0).sum() == 4
 
+    @pytest.mark.parametrize("backend", ("subsampled", "subsampled_extreme"))
+    @pytest.mark.parametrize("axis", (0, 1))
+    def test_subsampled_unresolved_symmetry(self, backend, axis):
+        """Check that small particles are split across upper and lower pixel edges."""
+        res = 8
+        images = []
+        for offset in (-0.001, 0.001):
+            coordinates = np.full((2, 1), 4.5 / res)  # centre of a pixel
+            coordinates[axis] = 0.5 + offset  # near the edge between pixels 3 and 4
+            images.append(
+                projection_backends[backend](
+                    x=coordinates[0],
+                    y=coordinates[1],
+                    m=np.array([1 / res**2], dtype=np.float32),
+                    h=np.array([0.01], dtype=np.float32),
+                    res=res,
+                ).sum(axis=1 - axis)
+            )
+        below, above = images
+        assert (below[3:5] > 0.4).all()
+        # there is some error from the discrete sampling of the kernel
+        assert np.allclose(below[3:5], above[3:5][::-1], atol=0.05)
+
     @pytest.mark.parametrize(
         "backend", ("subsampled", "subsampled_extreme", "fast", "renormalised", "gpu")
     )
