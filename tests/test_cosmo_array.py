@@ -1198,6 +1198,22 @@ class TestCosmoQuantity:
         assert isinstance(np.squeeze(ca), cosmo_quantity)
 
 
+@pytest.mark.parametrize(
+    "func",
+    [f for f in np.fft.__all__ if f.endswith(("fft", "fft2", "fftn"))],
+)
+def test_fourier_transforms(func):
+    """
+    Check that Fourier transforms have the same units and cosmo_factor as the input.
+
+    They are sums of the input multiplied by dimensionless phases.
+    """
+    x = ca(np.eye(4))
+    res = getattr(np.fft, func)(x)
+    assert res.units == x.units
+    assert res.cosmo_factor == x.cosmo_factor
+
+
 class TestCosmoArrayCopy:
     """Tests of explicit (deep)copying of cosmo_array."""
 
