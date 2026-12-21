@@ -365,6 +365,21 @@ class TestProjection:
         assert np.allclose(depth_img, wrap_depth_img)
         assert np.allclose(ref_img, straddled_depth_img)
 
+    @pytest.mark.parametrize("periodic", (True, False))
+    def test_zero_depth_region(self, periodic, cosmological_volume_only_single_local):
+        """Test that nothing is selected if the region has no depth."""
+        data = load(cosmological_volume_only_single_local)
+        lbox = data.metadata.boxsize[0]
+        region = cosmo_array([0 * lbox, lbox, 0 * lbox, lbox, 0.5 * lbox, 0.5 * lbox])
+        img = project_gas(data, 32, region=region, periodic=periodic)
+        assert np.all(img == 0)
+        # but we can still select the entire box
+        region[4:] = cosmo_array([0.5 * lbox, 1.5 * lbox])
+        if periodic:
+            assert np.allclose(
+                project_gas(data, 32, region=region), project_gas(data, 32)
+            )
+
     @pytest.mark.parametrize("backend", projection_backends.keys())
     def test_periodic_boundary_wrapping(self, backend):
         """Test that a single particle wraps properly around the periodic boundary."""
