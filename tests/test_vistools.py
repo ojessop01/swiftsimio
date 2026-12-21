@@ -1,10 +1,12 @@
 """Tests the utilities for the visualisation tools."""
 
 from swiftsimio.visualisation.tools.cmaps import (
+    ImageCmap2D,
     LinearSegmentedCmap2D,
     LinearSegmentedCmap2DHSV,
 )
 import numpy as np
+import pytest
 from swiftsimio.visualisation._vistools import _get_projection_field
 from swiftsimio import load
 
@@ -66,3 +68,13 @@ def test_get_projection_field(cosmological_volume_only_single):
         sd.gas, "element_mass_fractions.carbon"
     )
     assert np.allclose(expected_namedcolumn, obtained_namedcolumn)
+
+
+@pytest.mark.parametrize("mode", ("RGB", "RGBA", "L", "P"))
+def test_image_cmap(mode, tmp_path):
+    """Check that we can use images with and without an alpha channel."""
+    Image = pytest.importorskip("PIL.Image")
+    filename = tmp_path / "cmap.png"
+    Image.new("RGB", (4, 4), color=(255, 255, 255)).convert(mode).save(filename)
+    cmap = ImageCmap2D(filename=filename)
+    assert np.array_equal(cmap(np.array([0.5]), np.array([0.5])), [[1, 1, 1, 1]])
