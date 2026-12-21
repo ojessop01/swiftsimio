@@ -773,13 +773,6 @@ class TestNumpyFunctions:
                         category=UserWarning,
                         message="numpy.savetxt does not preserve units or cosmo",
                     )
-                if "unwrap" in fname:
-                    # haven't bothered to pass a cosmo_quantity for period
-                    warnings.filterwarnings(
-                        action="ignore",
-                        category=RuntimeWarning,
-                        message="Mixing arguments with and without cosmo_factors",
-                    )
                 try:
                     result = func(*args)
                 except:
@@ -1424,6 +1417,21 @@ class TestPhysicalComovingConversion:
         elif starting_comoving is True:
             print(arr, arr_copy)
             assert np.allclose(arr.value, arr_copy.value * 2)
+
+
+def test_unwrap():
+    """Check that np.unwrap doesn't warn unless the cosmo_factors don't match."""
+    x = ca(np.array([0, 7]), u.rad)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = np.unwrap(x)
+    assert np.allclose(res.to_value(u.rad), [0, 7 - 2 * np.pi])
+    assert res.cosmo_factor == x.cosmo_factor
+    period = cosmo_quantity(
+        2 * np.pi, u.rad, comoving=False, scale_factor=0.5, scale_exponent=0
+    )
+    with pytest.raises(ValueError, match="cosmo_factors that differ"):
+        np.unwrap(x, period=period)
 
 
 class TestArrayCreation:
