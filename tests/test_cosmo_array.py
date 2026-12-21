@@ -436,6 +436,14 @@ class TestCosmoArrayInit:
 class TestNumpyFunctions:
     """Check that numpy functions recognize and handle our cosmo classes."""
 
+    def test_histogram_bin_edges_from_bins(self):
+        """Make sure that we can give the bin edges explicitly."""
+        bins = ca(np.array([0, 2, 4]), u.kpc)
+        res = np.histogram_bin_edges(ca(np.arange(3), u.kpc), bins=bins)
+        assert np.allclose(res.to_value(u.kpc), [0, 2, 4])
+        assert res.comoving is False
+        assert res.cosmo_factor == bins.cosmo_factor
+
     def test_explicitly_handled_funcs(self, tmp_path_factory):
         """
         Test consistency with unyt for functions that we handle explicitly.
