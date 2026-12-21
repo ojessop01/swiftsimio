@@ -75,8 +75,9 @@ def apply_color_map(
         (number_of_values, 4)
     )
 
-    norm_x = np.float32(len(map_grid) - 1)
-    norm_y = np.float32(len(map_grid[0]) - 1)
+    # vertical axis is first, as expected by imshow
+    norm_x = np.float32(len(map_grid[0]) - 1)
+    norm_y = np.float32(len(map_grid) - 1)
 
     for index in range(number_of_values):
         horizontal = norm_x * min(max(first_values[index], 0.0), 1.0)
@@ -86,7 +87,7 @@ def apply_color_map(
         vertical_base = np.int32(vertical)
 
         # Could do some more fancy interpolation but I'm sure this will do.
-        output_values[index] = map_grid[horizontal_base, vertical_base]
+        output_values[index] = map_grid[vertical_base, horizontal_base]
 
     return output_values
 

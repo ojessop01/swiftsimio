@@ -5,8 +5,19 @@ from swiftsimio.visualisation.tools.cmaps import (
     LinearSegmentedCmap2DHSV,
 )
 import numpy as np
+import pytest
 from swiftsimio.visualisation._vistools import _get_projection_field
 from swiftsimio import load
+
+
+@pytest.mark.parametrize("cmap_type", (LinearSegmentedCmap2D, LinearSegmentedCmap2DHSV))
+def test_2d_axis_order(cmap_type):
+    """Check that we get the color that was placed at the given coordinates."""
+    colors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    coordinates = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
+    cmap = cmap_type(colors=colors, coordinates=coordinates)
+    horizontal, vertical = np.array(coordinates).T
+    assert np.allclose(cmap(horizontal, vertical)[:, :3], colors, atol=1e-3)
 
 
 def test_basic_linear_2d():
