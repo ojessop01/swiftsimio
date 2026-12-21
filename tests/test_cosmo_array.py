@@ -1300,6 +1300,16 @@ class TestMultiplicationByUnyt:
             )
 
 
+@pytest.mark.parametrize("val", (0, 0.0, u.unyt_quantity(0, u.Mpc)))
+def test_fill_diagonal_without_cosmology(val):
+    """Check that np.fill_diagonal accepts values that aren't cosmo_quantity."""
+    x = ca(np.ones((2, 2)))
+    with pytest.warns(RuntimeWarning, match="Mixing arguments"):
+        np.fill_diagonal(x, val)
+    assert np.array_equal(x.to_value(u.Mpc), [[0, 1], [1, 0]])
+    assert x.comoving is False
+
+
 class TestPickle:
     """Test that the cosmo_array attributes survive being pickled and unpickled."""
 
