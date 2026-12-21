@@ -119,6 +119,22 @@ class TestSetterInputs:
             input_values / w.gas.coordinates.cosmo_factor.a_factor,
         )
 
+    def test_setter_does_not_modify_input(self, simple_writer):
+        """Check that unit and comoving conversion don't affect the input array."""
+        coordinates = cosmo_array(
+            np.ones(simple_writer.gas.coordinates.shape),
+            u.kpc,
+            comoving=False,
+            scale_factor=simple_writer.scale_factor,
+            scale_exponent=1,
+        )
+        simple_writer.gas.coordinates = coordinates
+        assert simple_writer.gas.coordinates.comoving is True
+        assert np.allclose(simple_writer.gas.coordinates, coordinates)
+        assert coordinates.comoving is False
+        assert coordinates.units == u.kpc
+        assert np.array_equal(coordinates.value, np.ones(coordinates.shape))
+
     def test_setter_invalid_shape_input(self, simple_writer, tmp_path_factory):
         """
         Try to set a dataset with a transposed coordinate array.
