@@ -4,7 +4,11 @@ import pytest
 from swiftsimio import load, mask
 from swiftsimio.visualisation.projection import project_gas, project_pixel_grid
 from swiftsimio.visualisation.slice import slice_gas, slice_pixel_grid
-from swiftsimio.visualisation.volume_render import render_gas, render_voxel_grid
+from swiftsimio.visualisation.volume_render import (
+    render_gas,
+    render_voxel_grid,
+    render_voxels_to_array,
+)
 
 from swiftsimio.visualisation.slice_backends import (
     backends as slice_backends,
@@ -1218,6 +1222,14 @@ class TestVolumeRender:
             box_z=boxsize,
         )
         assert np.isclose(volume.sum(), res**3)
+
+    def test_render_voxels_to_array_non_square(self):
+        """Check that the image is transposed if the first two axes are different."""
+        render = np.zeros((2, 5, 3))
+        render[1, 3] = 1.0
+        image = render_voxels_to_array(render, 1.0, 0.1)
+        assert image.shape == (5, 2)
+        assert np.unravel_index(np.argmax(image), image.shape) == (3, 1)
 
 
 class TestNestedVolumeRender:
