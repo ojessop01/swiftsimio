@@ -1054,6 +1054,20 @@ class TestNumpyFunctions:
         assert avg.cosmo_factor == x.cosmo_factor
         assert wsum.cosmo_factor == w.cosmo_factor
 
+    @pytest.mark.parametrize("comoving", (True, False))
+    def test_average_with_mixed_comoving(self, comoving):
+        """Make sure that the average is correct if weights have to be converted."""
+        x = cosmo_array(
+            [1, 3], u.kpc, comoving=comoving, scale_factor=0.5, scale_exponent=1
+        )
+        w = cosmo_array(
+            [1, 1], u.Msun, comoving=not comoving, scale_factor=0.5, scale_exponent=0
+        )
+        res = np.average(x, weights=w)
+        assert np.isclose(
+            res.to_physical_value(u.kpc), np.average(x).to_physical_value(u.kpc)
+        )
+
     def test_mixed_comoving_and_non_cosmo_array(self):
         """
         Make sure that we don't try to convert non-cosmo_array arguments.
