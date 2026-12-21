@@ -4,6 +4,7 @@ import numpy as np
 from warnings import warn
 from functools import reduce
 from typing import Callable, Any
+from unyt import unyt_quantity
 from swiftsimio.objects import cosmo_array, cosmo_quantity
 from swiftsimio.reader import __SWIFTGroupDataset
 from swiftsimio._array_functions import _copy_cosmo_array_attributes
@@ -245,7 +246,10 @@ def backend_strip_and_restore_cosmo_and_units(
             kwargs["h"].convert_to_physical()
             converted_norm = norm.to_physical()
         else:
-            converted_norm = 1.0
+            # strip cosmology information because we can't combine it with comoving=None
+            converted_norm = (
+                norm.view(unyt_quantity) if isinstance(norm, cosmo_quantity) else norm
+            )
         stripped_kwargs = {
             k: v.to_value(v.units, comoving=v.comoving)
             if isinstance(v, cosmo_array)

@@ -1496,6 +1496,19 @@ def test_comoving_versus_physical(cosmological_volume_only_single_local):
         assert (img.cosmo_factor.expr - a ** (aexp - 3.0)).simplify() == 0
 
 
+@pytest.mark.parametrize("func", (project_gas, slice_gas, render_gas))
+def test_comoving_not_set(func, cosmological_volume_only_single_local):
+    """Check that images are normalised if we don't know if the data are comoving."""
+    data = load(cosmological_volume_only_single_local)
+    data.gas.no_cosmology = cosmo_array(data.gas.masses.value, data.gas.masses.units)
+    kwargs = dict(z_slice=0.5 * data.metadata.boxsize[2]) if func is slice_gas else {}
+    expected_img = func(data, 16, project="masses", **kwargs)
+    img = func(data, 16, project="no_cosmology", **kwargs)
+    assert img.comoving is None
+    assert img.units == expected_img.units
+    assert np.allclose(img.value, expected_img.value)
+
+
 def test_nongas_smoothing_lengths(cosmological_volume_only_single_local):
     """
     Check that calculating smoothing lengths give usable results.
