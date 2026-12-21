@@ -398,6 +398,15 @@ def test_inplace_operations():
     assert x.cosmo_factor == cosmo_factor.create(0.5, 0)
 
 
+def test_divide_ufunc():
+    """Test that the scale exponent changes sign only if we divide by the helper."""
+    a = _AHelper(scale_factor=0.5).comoving
+    data = np.array([1.0, 2.0])
+    assert np.divide(a, data).cosmo_factor == cosmo_factor.create(0.5, 1)
+    assert np.divide(data, a).cosmo_factor == cosmo_factor.create(0.5, -1)
+    assert np.multiply(a, data).cosmo_factor == cosmo_factor.create(0.5, 1)
+
+
 def test_aliases():
     """Test ``a.com``, ``a.c`` and ``a.phys``, ``a.p`` work as shorthands."""
     a = _AHelper(scale_factor=0.5)

@@ -2962,7 +2962,9 @@ class _AHelper:
             result,
             comoving=a_helper_input._comoving,
             scale_factor=a_helper_input.scale_factor,
-            scale_exponent=(-1 if ufunc is np.divide else 1)
+            scale_exponent=(
+                -1 if ufunc is np.divide and inputs[1] is a_helper_input else 1
+            )
             * a_helper_input.scale_exponent,
         )
 
