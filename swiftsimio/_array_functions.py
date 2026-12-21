@@ -2240,9 +2240,8 @@ def clip(  # noqa: ANN202
 @implements(np.where)
 def where(condition, *args):  # noqa: ANN001,ANN002,ANN202 numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(condition, *args)
-    if len(args) == 0:  # just condition
-        ret_cf = _return_without_cosmo_factor(helper_result["cfs"][0])
-        res = unyt_where(*helper_result["args"], **helper_result["kwargs"])
+    if len(args) == 0:  # just condition, returns indices
+        return unyt_where(*helper_result["args"], **helper_result["kwargs"])
     elif len(args) < 2:
         # error message borrowed from numpy 1.24.1
         raise ValueError("either both or neither of x and y should be given")
