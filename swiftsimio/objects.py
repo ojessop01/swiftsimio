@@ -918,7 +918,7 @@ class cosmo_factor:
         ValueError
             If the object to compare is not a :class:`~swiftsimio.objects.cosmo_factor`.
         """
-        return not self.__eq__(b)
+        return not self == b
 
     def __repr__(self) -> str:
         """

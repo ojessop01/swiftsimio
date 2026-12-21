@@ -13,6 +13,15 @@ from swiftsimio.objects import (
 )
 
 
+def test_cosmo_factor_not_equal_to_other_types():
+    """Check that a cosmo_factor is not equal to something that isn't one."""
+    cf = cosmo_factor(a**1, 0.5)
+    for other in (None, 1, "a"):
+        assert cf != other
+        assert other != cf
+        assert not cf == other
+
+
 class TestCopyFuncs:
     """Test ufuncs that copy arrays."""
 
