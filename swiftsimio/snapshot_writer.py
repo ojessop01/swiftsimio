@@ -667,6 +667,8 @@ class SWIFTSnapshotWriter(object):
             )
         self.boxsize = np.copy(boxsize, subok=True)
         self.boxsize.convert_to_base(self.unit_system)
+        if getattr(self.boxsize, "comoving", None) is False:
+            self.boxsize.convert_to_comoving()
 
         self.dimension = dimension
         self.compress = compress

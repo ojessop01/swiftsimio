@@ -539,6 +539,18 @@ def test_mismatched_boxsize_dimension(boxsize):
         )
 
 
+def test_physical_boxsize(tmp_path):
+    """Check that a boxsize given in physical units is written in comoving units."""
+    testfile = tmp_path / "physical_boxsize.hdf5"
+    writer = create_minimal_writer(a=0.5)
+    comoving_boxsize = writer.boxsize
+    physical_writer = Writer(boxsize=comoving_boxsize.to_physical(), scale_factor=0.5)
+    physical_writer.gas = writer.gas
+    physical_writer.write(testfile)
+    data = load(testfile)
+    assert np.allclose(data.metadata.boxsize, comoving_boxsize)
+
+
 def test_all_particle_types_required_fields_defined():
     """Check that all available particle types have a required_fields listing."""
     for particle_name in particle_name_underscores.values():
