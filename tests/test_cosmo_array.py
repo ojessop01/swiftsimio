@@ -1035,6 +1035,20 @@ class TestNumpyFunctions:
         for cq in ca(np.arange(3)):
             assert isinstance(cq, cosmo_quantity)
 
+    @pytest.mark.parametrize(
+        "func",
+        (np.concatenate, np.stack, np.vstack, np.hstack, np.dstack, np.column_stack),
+    )
+    def test_combine_mismatched_cosmo_factor(self, func):
+        """Make sure that we can't combine arrays that scale differently."""
+        x = ca(np.arange(3))
+        y = cosmo_array(
+            np.arange(3), u.Mpc, comoving=False, scale_factor=0.5, scale_exponent=2
+        )
+        assert func((x, x)).cosmo_factor == x.cosmo_factor
+        with pytest.raises(ValueError, match="cosmo_factors that differ"):
+            func((x, y))
+
     def test_dot(self):
         """Make sure that we get a cosmo_array when we use array attribute dot."""
         res = ca(np.arange(3)).dot(ca(np.arange(3)))
