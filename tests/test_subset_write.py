@@ -5,7 +5,7 @@ import h5py
 import numpy as np
 from swiftsimio.subset_writer import write_subset
 from swiftsimio import load, SWIFTDataset
-from .helper import _mask_without_warning as mask
+from .helper import _mask_without_warning as mask, create_minimal_writer
 import os
 from pathlib import Path
 
@@ -280,3 +280,34 @@ def test_soap_subset_header(soap_only_local, tmp_path_factory):
 
     # clean up
     os.remove(outfile)
+
+
+@pytest.mark.parametrize("chunks", (None, True))
+@pytest.mark.parametrize("shape", ((), (1,), (3,), (3, 3), (2, 3, 4)))
+def test_dataset_shapes(shape, chunks, tmp_path):
+    """Check that we can mask, and write a subset of, arrays with any dimensions."""
+    testfile, outfile = tmp_path / "shapes.hdf5", tmp_path / "shapes_subset.hdf5"
+    create_minimal_writer(n_p=1000).write(testfile)
+    with h5py.File(testfile, "r+") as f:
+        n_p = f["PartType0/Masses"].size
+        boxsize = f["Header"].attrs["BoxSize"]
+        cells = f.create_group("Cells")
+        cells.create_group("Meta-data").attrs["size"] = boxsize * [0.5, 1, 1]
+        cells["Meta-data"].attrs["dimension"] = [2, 1, 1]
+        cells["Meta-data"].attrs["nr_cells"] = [2]
+        cells["Centres"] = boxsize * [[0.25, 0.5, 0.5], [0.75, 0.5, 0.5]]
+        cells["Counts/PartType0"] = [n_p // 2, n_p - n_p // 2]
+        cells["OffsetsInFile/PartType0"] = [0, n_p // 2]
+
+        values = np.arange(n_p * np.prod(shape, dtype=int)).reshape((n_p, *shape))
+        dataset = f["PartType0"].create_dataset("Extras", data=values, chunks=chunks)
+        for k, v in f["PartType0/Masses"].attrs.items():
+            dataset.attrs[k] = v
+    m = mask(testfile, safe_padding=False)
+    m.constrain_spatial(
+        [[0.1 * m.metadata.boxsize[0], 0.4 * m.metadata.boxsize[0]], None, None]
+    )
+    assert np.array_equal(load(testfile, mask=m).gas.extras.value, values[: n_p // 2])
+    write_subset(outfile, m)
+    with h5py.File(outfile, "r") as f:
+        assert np.array_equal(f["PartType0/Extras"], values[: n_p // 2])
