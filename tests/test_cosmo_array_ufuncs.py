@@ -181,6 +181,17 @@ class TestCopyFuncs:
         assert arr.compatible_with_comoving()
         assert arr.compatible_with_physical()
 
+    def test_compatibility_comoving_not_set(self):
+        """Check that an array is not compatible with either if we don't know which."""
+        arr = cosmo_array(
+            np.ones(3),
+            units="Mpc",
+            cosmo_factor=cosmo_factor(a**1, 0.5),
+            comoving=None,
+        )
+        assert not arr.compatible_with_comoving()
+        assert not arr.compatible_with_physical()
+
 
 class TestCheckUfuncCoverage:
     """Check that we've wrapped all functions that unyt wraps."""

@@ -2104,7 +2104,7 @@ class cosmo_array(unyt_array):
         bool
             ``True`` if compatible, ``False`` otherwise.
         """
-        return (not self.comoving) or (self.cosmo_factor.a_factor == 1.0)
+        return (self.comoving is False) or (self.cosmo_factor.a_factor == 1.0)
 
     @classmethod
     def from_astropy(
