@@ -813,8 +813,15 @@ class SWIFTMask(HandleProvider):
         if self.constrained == "constrain_spatial" and union:
             # we are in union mode and already have a spatial constraint
             new_mask = self._generate_cell_mask(sanitized_region)
-            for group_name in self.update_list:
-                group_name = group_name[1:]  # remove leading underscore
+            for data_name in self.update_list:
+                group_name = data_name[1:]  # remove leading underscore
+                if not self.range_mask:
+                    # _update_range_masks only removes particles from boolean masks
+                    added = new_mask[group_name] & ~self.cell_mask[group_name]
+                    for count, offset in zip(
+                        self.counts[group_name][added], self.offsets[group_name][added]
+                    ):
+                        getattr(self, data_name)[offset : count + offset] = True
                 self.cell_mask[group_name] = np.logical_or(
                     self.cell_mask[group_name], new_mask[group_name]
                 )

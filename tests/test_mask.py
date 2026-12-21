@@ -113,6 +113,23 @@ def test_region_mask_union(cosmological_volume):
         ).all()
 
 
+def test_region_mask_union_boolean(cosmological_volume_only_single):
+    """Check that a union selects the same particles with boolean and range masks."""
+    mask_range = mask(cosmological_volume_only_single)
+    mask_bool = mask(cosmological_volume_only_single)
+    bs = mask_range.metadata.boxsize
+    for lower, upper in ((0, 0.1), (0.05, 0.3), (0.6, 0.7)):
+        region = [[lower * b, upper * b] for b in bs]
+        mask_range.constrain_spatial(region, union=True)
+        mask_bool.constrain_spatial(region, union=True)
+        mask_bool.convert_masks_to_bool()
+    mask_range.convert_masks_to_bool()
+    for group_name in mask_range.metadata.present_group_names:
+        assert np.array_equal(
+            getattr(mask_bool, group_name), getattr(mask_range, group_name)
+        )
+
+
 def test_mask_periodic_wrapping(cosmological_volume):
     """
     Check that selection out of box wraps.
