@@ -983,6 +983,20 @@ class TestVolumeRender:
         assert np.isclose(mean_density_volume, mean_density_calculated, rtol=0.2)
         assert np.isclose(mean_density_deposit, mean_density_volume, rtol=0.2)
 
+    def test_deposit_physical_coordinates(self, cosmological_volume_only_single_local):
+        """Check that we get the same density from comoving and physical coordinates."""
+        data = load(cosmological_volume_only_single_local)
+        comoving_deposition = render_to_deposit(data.dark_matter, 16)
+        data.dark_matter.coordinates.convert_to_physical()
+        physical_deposition = render_to_deposit(data.dark_matter, 16)
+        assert comoving_deposition.comoving
+        assert physical_deposition.comoving is False
+        assert np.allclose(
+            physical_deposition.to_physical_value("Msun / Mpc**3"),
+            comoving_deposition.to_physical_value("Msun / Mpc**3"),
+            rtol=1e-4,
+        )
+
     @pytest.mark.parametrize("backend", ["scatter", "nested"])
     def test_periodic_boundary_wrapping(self, backend):
         """Check that a single particle wraps properly around the periodic boundary."""
