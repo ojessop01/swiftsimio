@@ -1568,6 +1568,8 @@ class cosmo_array(unyt_array):
             self.convert_to_comoving(units, equivalence=equivalence, **kwargs)
         elif comoving is False:
             self.convert_to_physical(units, equivalence=equivalence, **kwargs)
+        elif units is not None:
+            self.convert_to_units(units, equivalence=equivalence, **kwargs)
 
     def convert_to_comoving(
         self,
