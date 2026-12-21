@@ -1340,6 +1340,23 @@ class TestNestedVolumeRender:
         np.testing.assert_allclose(image, backend_set["scatter"](**kwargs))
 
 
+@pytest.mark.parametrize("width", (1, 1.0, np.float32(1), [1, 1]))
+def test_visualise_render_widths(width):
+    """Check that we can give any single number, or a list, as the width."""
+    plt = pytest.importorskip("matplotlib.pyplot")
+    from swiftsimio.visualisation.volume_render import (
+        visualise_render,
+        visualise_render_options,
+    )
+
+    render = np.arange(27).reshape((3, 3, 3))
+    image, _ = visualise_render(render, [5, 20], width)
+    expected_image, _ = visualise_render(render, [5, 20], [1.0, 1.0])
+    assert np.allclose(image, expected_image)
+    fig, _ = visualise_render_options([5, 20], width)
+    plt.close(fig)
+
+
 def test_selection_render(cosmological_volume_only_single_local):
     """
     Check that we can run rendering on a sub-region of the volume.

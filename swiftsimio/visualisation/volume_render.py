@@ -340,7 +340,7 @@ def visualise_render(
     list[plt.Normalize]
         The normalisations used for the rendering functions.
     """
-    if isinstance(widths, float):
+    if np.ndim(widths) == 0:
         widths = [widths] * len(centers)
 
     if norm is None:
@@ -402,7 +402,7 @@ def visualise_render_options(
     """
     fig, ax = plt.subplots()
 
-    if isinstance(widths, float):
+    if np.ndim(widths) == 0:
         widths = [widths] * len(centers)
 
     colors = plt.get_cmap(cmap)(np.linspace(0, 1, len(centers)))[:, :3]
