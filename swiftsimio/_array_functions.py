@@ -2104,7 +2104,8 @@ def fill_diagonal(a, val, wrap=False):  # noqa numpydoc ignore=GL08
     helper_result = _prepare_array_func_args(a, val, wrap=wrap)
     _preserve_cosmo_factor(helper_result["cfs"][0], helper_result["cfs"][1])
     # must pass a directly here because it's modified in-place
-    comoving = getattr(a, "comoving", None)
+    is_cosmo = isinstance(val, objects.cosmo_array)
+    comoving = getattr(a, "comoving", None) if is_cosmo else None
     if comoving:
         val.convert_to_comoving()
     elif comoving is False:
