@@ -1723,7 +1723,7 @@ def _prepare_array_block_args(lst: list, recursing: bool = False) -> dict | list
     cms = [hr["comoving"] for hr in helper_results]
     vts = [hr["valid_transform"] for hr in helper_results]
     comps = [hr["compression"] for hr in helper_results]
-    cfs = [hr["cfs"] for hr in helper_results]
+    cfs = [hr["cfs"][0] for hr in helper_results]
     convert_to_cm = False
     if all(cms):
         ret_cm = True

@@ -1262,6 +1262,14 @@ class TestCosmoArrayCopy:
         assert arr.comoving == copy_arr.comoving
 
 
+def test_block():
+    """Check that the result of np.block can be converted to comoving."""
+    x = ca(np.ones((2, 2)))
+    res = np.block([[x, x], [x, x]])
+    assert res.cosmo_factor == x.cosmo_factor
+    assert np.allclose(res.to_comoving_value(u.Mpc), 2)
+
+
 class TestMultiplicationByUnyt:
     """Tests for multiplying cosmo_array by a unyt unit."""
 
