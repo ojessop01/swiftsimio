@@ -946,6 +946,18 @@ class TestVolumeRender:
 
         assert deposition_1[100, 100, 100] * 8.0 == deposition_2[200, 200, 200]
 
+    @pytest.mark.parametrize("axis", (0, 1, 2))
+    def test_deposit_at_box_edge(self, axis):
+        """Test that a particle just outside of the lower edge is in the last cell."""
+        res = 8
+        coordinates = np.full((3, 1), 0.5)
+        coordinates[axis] = -1e-17  # modulo box size is rounded to the box size
+        deposition = deposit(*coordinates, np.ones(1), res, 1.0, 1.0, 1.0, 1.0)
+        expected_cell = np.full(3, res // 2)
+        expected_cell[axis] = res - 1
+        assert deposition[tuple(expected_cell)] == res**3
+        assert deposition.sum() == res**3
+
     @pytest.mark.parametrize("backend", ["scatter", "nested"])
     def test_volume_render_and_unfolded_deposit_with_units(
         self, cosmological_volume_only_single_local, backend
