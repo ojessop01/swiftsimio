@@ -430,7 +430,7 @@ def folded_depositions_to_power_spectrum(
                 2.0**folding * np.min(depositions[folding].shape) / np.min(boxsize)
             )
 
-            if cutoff_above_wavenumber_fraction is not None:
+            if cutoff_above_wavenumber_fraction is not None and np.any(use_bins):
                 maximally_sampled_wavenumber = np.max(
                     folded_wavenumber_centers[use_bins]
                 )
