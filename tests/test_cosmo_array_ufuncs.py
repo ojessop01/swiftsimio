@@ -770,6 +770,32 @@ class TestCosmoArrayUfuncs:
 class TestComovingConversion:
     """Tests of physical/comoving conversion."""
 
+    def test_coerce_to_physical(self):
+        """
+        Check that comoving input is converted if we need to coerce to physical.
+
+        Physical input with ``valid_transform=False`` can't be made comoving, so any
+        comoving input should be converted to physical instead.
+        """
+        comoving = cosmo_array(
+            [10, 20], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        physical = cosmo_array(
+            [1, 2],
+            u.Mpc,
+            comoving=False,
+            scale_factor=0.5,
+            scale_exponent=1,
+            valid_transform=False,
+        )
+        result = comoving + physical
+        assert result.comoving is False
+        assert np.allclose(result.to_value(u.Mpc), [6, 12])
+        # and when the physical input is a kwarg:
+        result = np.clip(comoving, a_min=physical, a_max=physical)
+        assert result.comoving is False
+        assert np.allclose(result.to_value(u.Mpc), [1, 2])
+
     def test_conversion_happens(self):
         """
         Check that physical/comoving conversion happens when needed.
