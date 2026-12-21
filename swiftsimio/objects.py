@@ -115,6 +115,7 @@ from ._array_functions import (
     _divide_cosmo_factor,
     _reciprocal_cosmo_factor,
     _passthrough_cosmo_factor,
+    _copysign_cosmo_factor,
     _return_without_cosmo_factor,
     _arctan2_cosmo_factor,
     _comparison_cosmo_factor,
@@ -1145,7 +1146,7 @@ class cosmo_array(unyt_array):
         isinf: _return_without_cosmo_factor,
         isnan: _return_without_cosmo_factor,
         signbit: _return_without_cosmo_factor,
-        copysign: _passthrough_cosmo_factor,
+        copysign: _copysign_cosmo_factor,
         nextafter: _preserve_cosmo_factor,
         modf: _passthrough_cosmo_factor,
         # ldexp: not supported for unyt_array
