@@ -760,7 +760,7 @@ class SWIFTSnapshotWriter(object):
         attrs = {
             "BoxSize": self.boxsize,
             "NumPart_Total": number_of_particles,
-            "NumPart_Total_HighWord": [0] * 6,
+            "NumPart_Total_HighWord": [0] * part_types,
             "Flag_Entropy_ICs": 0,
             "Dimension": np.array([self.dimension]),
             "Scale-factor": [self.scale_factor],

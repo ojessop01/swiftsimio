@@ -25,6 +25,16 @@ def test_load(simple_snapshot_data):
     dat.gas.coordinates
 
 
+def test_particle_number_attributes(simple_snapshot_data):
+    """Check that particle number attributes all have an entry for every type."""
+    _, testfile = simple_snapshot_data
+    with h5py.File(testfile, "r") as handle:
+        attrs = handle["Header"].attrs
+        n_types = len(attrs["NumPart_Total"])
+        for name in ("NumPart_ThisFile", "NumPart_Total_HighWord", "MassTable"):
+            assert len(attrs[name]) == n_types
+
+
 def test_scale_factor_written(simple_snapshot_data, tmp_path_factory):
     """Check that the scale factor gets written in the output."""
     testfile = tmp_path_factory.mktemp("writer") / "scale_factor_written.hdf5"
