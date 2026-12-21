@@ -779,7 +779,9 @@ def _return_without_cosmo_factor(
 
 
 def _arctan2_cosmo_factor(
-    cf1: "objects.cosmo_factor", cf2: "objects.cosmo_factor", **kwargs: Any
+    cf1: "objects.cosmo_factor",
+    cf2: "objects.cosmo_factor | _NoValueType" = np._NoValue,
+    **kwargs: Any,
 ) -> "objects.cosmo_factor":
     """
     Handle the :class:`~swiftsimio.objects.cosmo_factor`s for the ``arctan2`` ufunc.
@@ -806,6 +808,9 @@ def _arctan2_cosmo_factor(
         If the input :class:`~swiftsimio.objects.cosmo_factor`s differ, they will
         not cancel out and this is an error.
     """
+    if cf2 is np._NoValue:
+        # there is only one argument for e.g. np.heaviside.reduce
+        cf2 = cf1
     if (cf1 is None) and (cf2 is None):
         return None
     elif (cf1 is None) and (cf2 is not None):
