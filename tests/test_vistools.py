@@ -3,8 +3,10 @@
 from swiftsimio.visualisation.tools.cmaps import (
     LinearSegmentedCmap2D,
     LinearSegmentedCmap2DHSV,
+    bower,
 )
 import numpy as np
+import pytest
 from swiftsimio.visualisation._vistools import _get_projection_field
 from swiftsimio import load
 
@@ -49,6 +51,13 @@ def test_apply_to_data_2d():
     bower_hsv(x, y)
 
     return
+
+
+@pytest.mark.parametrize("container", (list, tuple))
+def test_apply_2d_to_list(container):
+    """Check that we can use a list or tuple in place of an array."""
+    x, y = np.array([0.1, 0.5, 0.9]), np.array([0.2, 0.2, 0.7])
+    assert np.array_equal(bower(container(x), container(y)), bower(x, y))
 
 
 def test_get_projection_field(cosmological_volume_only_single):
