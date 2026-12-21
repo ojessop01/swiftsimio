@@ -1026,6 +1026,13 @@ class TestNumpyFunctions:
         """Make sure that we don't degrade to an ndarray on slicing."""
         assert isinstance(ca(np.arange(3))[0], cosmo_quantity)
 
+    def test_where_condition_only(self):
+        """Make sure that np.where returns indices if only given a condition."""
+        res = np.where(ca(np.array([0, 1, 2])))
+        assert isinstance(res, tuple)
+        assert np.array_equal(res[0], [1, 2])
+        assert not isinstance(res[0], u.unyt_array)
+
     def test_reshape_to_scalar(self):
         """Make sure that we convert to a cosmo_quantity when we reshape to a scalar."""
         assert isinstance(ca(np.ones(1)).reshape(tuple()), cosmo_quantity)
