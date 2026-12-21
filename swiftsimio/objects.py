@@ -3210,7 +3210,7 @@ class _AHelper:
         inv: "_AHelper | cosmo_array" = other * _AHelper(
             scale_factor=self._scale_factor,
             scale_exponent=-self.scale_exponent,
-            units=self.units,
+            units=self.units**-1,
             comoving=self._comoving_state,
         )
         return 1 / inv
@@ -3238,7 +3238,7 @@ class _AHelper:
         return other * _AHelper(
             scale_factor=self._scale_factor,
             scale_exponent=-self.scale_exponent,
-            units=self.units,
+            units=self.units**-1,
             comoving=self._comoving_state,
         )
 
