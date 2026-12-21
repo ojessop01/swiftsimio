@@ -11,7 +11,7 @@ from functools import reduce
 
 from swiftsimio import metadata
 from swiftsimio.metadata.writer.unit_systems import cosmo_units
-from swiftsimio.objects import cosmo_array, _AHelper
+from swiftsimio.objects import cosmo_array, cosmo_factor, _AHelper
 
 
 def _ptype_str_to_int(ptype_str: str) -> int:
@@ -276,8 +276,9 @@ class __SWIFTWriterParticleDataset(object):
                 "U_M exponent": [dim_exponents[mass]],
                 "U_T exponent": [dim_exponents[temperature]],
                 "U_t exponent": [dim_exponents[time]],
+                # don't get the exponent from expr, sympy simplifies e.g. a**0 to 1
                 "a-scale exponent": [
-                    float(getattr(field.cosmo_factor.expr, "exp", 1.0))
+                    np.log2(cosmo_factor(field.cosmo_factor.expr, 2.0).a_factor)
                 ],
                 "h-scale exponent": [0.0],
             }
