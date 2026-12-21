@@ -131,6 +131,8 @@ def _generate_getter(
                     unit = _load_field_units(attributes, self.metadata.units)
                     cf = _load_field_cosmo_factor(attributes, self.metadata)
                     description = _load_field_description(attributes)
+                    if use_columns:
+                        description += f" [Column {column_index}, {name}]"
                     compression = _load_field_compression(attributes)
                     physical = _load_field_physical(attributes)
                     valid_transform = _load_field_valid_transform(attributes)
@@ -174,7 +176,7 @@ def _generate_getter(
                                 ),
                                 unit,
                                 cosmo_factor=cf,
-                                name=f"{description} [Column {column_index}, {name}]",
+                                name=description,
                                 compression=compression,
                                 comoving=not physical,
                                 valid_transform=valid_transform,
