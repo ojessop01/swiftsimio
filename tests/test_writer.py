@@ -83,6 +83,19 @@ def test_write_missing_required(simple_writer, tmp_path_factory):
             os.remove(testfile)
 
 
+@pytest.mark.parametrize("equal_masses", (True, False))
+def test_mass_table(equal_masses, simple_writer, tmp_path):
+    """Check that the mass table is only used if all particles have the same mass."""
+    testfile = tmp_path / "mass_table.hdf5"
+    if not equal_masses:
+        simple_writer.gas.masses[-1] *= 2
+    simple_writer.write(testfile)
+    with h5py.File(testfile, "r") as handle:
+        assert handle["Header"].attrs["MassTable"][0] == (
+            handle["PartType0/Masses"][0] if equal_masses else 0
+        )
+
+
 class TestSetterInputs:
     """Tests for the setter methods with valid and invalid inputs."""
 
