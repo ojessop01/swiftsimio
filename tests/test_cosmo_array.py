@@ -1043,6 +1043,14 @@ class TestNumpyFunctions:
         assert res.cosmo_factor == cosmo_factor(a**2, 0.5)
         assert res.valid_transform is True
 
+    def test_var(self):
+        """Make sure that the cosmo_factor of a variance is squared, like the units."""
+        x = ca(np.arange(4))
+        res = np.var(x)
+        assert res.units == u.Mpc**2
+        assert res.cosmo_factor == cosmo_factor(a**2, 0.5)
+        assert res.cosmo_factor == x.var().cosmo_factor
+
     def test_average_with_returned(self):
         """Make sure that sum of weights in numpy's average gets cosmo attributes."""
         # regression test for https://github.com/SWIFTSIM/swiftsimio/issues/285
