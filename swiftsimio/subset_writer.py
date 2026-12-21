@@ -400,7 +400,9 @@ def _connect_links(
         List of paths specifying how to link each soft link.
     """
     for i in range(len(links_list)):
-        outfile[links_list[i]] = h5py.SoftLink(paths_list[i])
+        # links in groups that were copied entirely, like SubgridScheme, already exist
+        if outfile.get(links_list[i], getlink=True) is None:
+            outfile[links_list[i]] = h5py.SoftLink(paths_list[i])
 
 
 def write_subset(

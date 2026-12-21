@@ -194,6 +194,9 @@ def test_subset_links(tmp_path):
         cells["Counts/PartType0"] = [n_p // 2, n_p - n_p // 2]
         cells["OffsetsInFile/PartType0"] = [0, n_p // 2]
 
+        # metadata can also contain links
+        f["SubgridScheme/Original"] = [1]
+        f["SubgridScheme/Link"] = h5py.SoftLink("/SubgridScheme/Original")
     m = mask(testfile, safe_padding=False)
     m.constrain_spatial(
         [[0.1 * m.metadata.boxsize[0], 0.4 * m.metadata.boxsize[0]], None, None]
@@ -214,6 +217,9 @@ def test_subset_links(tmp_path):
             assert np.array_equal(
                 subset["PartType0"][link], full["PartType0"][target][: n_p // 2]
             )
+        assert subset.get("SubgridScheme/Link", getlink=True).path == (
+            "/SubgridScheme/Original"
+        )
 
 
 def test_snap_subset_header(cosmological_volume_only_single_local, tmp_path_factory):
