@@ -701,7 +701,9 @@ def _passthrough_cosmo_factor(
 
 
 def _copysign_cosmo_factor(
-    cf1: "objects.cosmo_factor", cf2: "objects.cosmo_factor", **kwargs: Any
+    cf1: "objects.cosmo_factor",
+    cf2: "objects.cosmo_factor | None" = None,
+    **kwargs: Any,
 ) -> "objects.cosmo_factor":
     """
     Handle the :class:`~swiftsimio.objects.cosmo_factor`s for the ``copysign`` ufunc.
@@ -714,7 +716,8 @@ def _copysign_cosmo_factor(
         :class:`~swiftsimio.objects.cosmo_factor` for the first ``copysign`` argument.
 
     cf2 : swiftsimio.objects.cosmo_factor
-        :class:`~swiftsimio.objects.cosmo_factor` for the second ``copysign`` argument.
+        :class:`~swiftsimio.objects.cosmo_factor` for the second ``copysign`` argument,
+        omitted for methods with one argument like ``np.copysign.reduce``.
 
     **kwargs : Any
         Arbitrary kwargs.

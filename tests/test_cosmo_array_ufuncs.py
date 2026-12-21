@@ -575,6 +575,7 @@ class TestCosmoArrayUfuncs:
         assert np.allclose(res.to_value(u.kpc), [-1, 2])
         assert res.comoving is True
         assert res.cosmo_factor == inp1.cosmo_factor
+        assert np.copysign.reduce(inp1).cosmo_factor == inp1.cosmo_factor
 
     def test_comparison_ufunc(self):
         """Test the _comparison_cosmo_factor wrapper."""
