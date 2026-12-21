@@ -1576,6 +1576,29 @@ class TestPowerSpectrum:
             == infinite_norm_power_spectrum.cosmo_factor
         )
 
+    def test_folded_power_spectrum_cosmo_factor(self):
+        """Check that the power spectrum has units of volume and scales like one."""
+        rng = np.random.default_rng(0)
+        kwargs = dict(comoving=True, scale_factor=0.5)
+        boxsize = cosmo_array([10.0] * 3, "Mpc", scale_exponent=1, **kwargs)
+        depositions = {
+            folding: cosmo_array(
+                rng.random((16, 16, 16)), "Msun / Mpc**3", scale_exponent=-3, **kwargs
+            )
+            for folding in (0, 1, 2)
+        }
+        wavenumber_range = tuple(
+            cosmo_quantity(k, "1 / Mpc", scale_exponent=-1, **kwargs)
+            for k in (0.1, 100)
+        )
+        _, single, _ = deposition_to_power_spectrum(depositions[0], boxsize)
+        _, _, folded, _ = folded_depositions_to_power_spectrum(
+            depositions, boxsize, 8, wavenumber_range=wavenumber_range
+        )
+        assert folded.units.dimensions == single.units.dimensions
+        assert folded.comoving == single.comoving
+        assert folded.cosmo_factor == single.cosmo_factor
+
     def test_dark_matter_power_spectrum(
         self, cosmological_volume_only_single_local, save=False
     ):
