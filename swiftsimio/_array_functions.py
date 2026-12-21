@@ -1521,6 +1521,8 @@ def histogram2d(  # noqa: ANN202
         )
         ret_cf_x = _preserve_cosmo_factor(helper_result_x["cfs"][0])
         ret_cf_y = _preserve_cosmo_factor(helper_result_y["cfs"][0])
+        # bin edges are returned in the common state of all of the arguments
+        helper_result_x = helper_result_y = helper_result
         if (helper_result["kwargs"]["xrange"] is None) and (
             helper_result["kwargs"]["yrange"] is None
         ):
@@ -1621,7 +1623,9 @@ def histogramdd(  # noqa: ANN202
         helper_result = _prepare_array_func_args(
             *sample, bins=bins, range=range, weights=weights
         )
-        ret_cfs = D * [_preserve_cosmo_factor(helper_result["cfs"][0])]
+        ret_cfs = [_preserve_cosmo_factor(cf) for cf in helper_result["cfs"]]
+        # bin edges are returned in the common state of all of the arguments
+        helper_results = D * [helper_result]
         counts, bins = unyt_histogramdd(
             helper_result["args"],
             bins=helper_result["kwargs"]["bins"],

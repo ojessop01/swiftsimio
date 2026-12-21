@@ -1022,6 +1022,25 @@ class TestNumpyFunctions:
             assert b.comoving is False
             assert b.cosmo_factor == expt_cf
 
+    @pytest.mark.parametrize("density", (False, True))
+    @pytest.mark.parametrize("func", ("histogram2d", "histogramdd"))
+    def test_histogram_bin_edge_attributes(self, func, density):
+        """Check bin edges for arrays that scale differently and aren't all comoving."""
+        x = cosmo_array(
+            [1, 2, 3], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        y = cosmo_array(
+            [1, 2, 3], u.Mpc, comoving=False, scale_factor=0.5, scale_exponent=2
+        )
+        if func == "histogram2d":
+            _, x_edges, y_edges = np.histogram2d(x, y, bins=2, density=density)
+        else:
+            _, (x_edges, y_edges) = np.histogramdd([x, y], bins=2, density=density)
+        assert x_edges.cosmo_factor == x.cosmo_factor
+        assert y_edges.cosmo_factor == y.cosmo_factor
+        assert np.allclose(x_edges.to_comoving_value(u.Mpc), [1, 2, 3])
+        assert np.allclose(y_edges.to_physical_value(u.Mpc), [1, 2, 3])
+
     def test_getitem(self):
         """Make sure that we don't degrade to an ndarray on slicing."""
         assert isinstance(ca(np.arange(3))[0], cosmo_quantity)
