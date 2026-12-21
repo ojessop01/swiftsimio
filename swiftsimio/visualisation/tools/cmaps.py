@@ -279,7 +279,8 @@ class LinearSegmentedCmap2D(Cmap2D):
                     rgba_grid[x_ind, y_ind] += rgba * weight
                     weights += weight
 
-                rgba_grid[x_ind, y_ind] /= weights * 1.0001
+                if weights > 0.0:
+                    rgba_grid[x_ind, y_ind] /= weights * 1.0001
 
         self._color_map_grid = rgba_grid
 
@@ -368,8 +369,9 @@ class LinearSegmentedCmap2DHSV(Cmap2D):
 
                     weights += weight
 
-                hsv_grid[x_ind, y_ind] /= weights * 1.0001
-                a_grid[x_ind, y_ind] /= weights * 1.0001
+                if weights > 0.0:
+                    hsv_grid[x_ind, y_ind] /= weights * 1.0001
+                    a_grid[x_ind, y_ind] /= weights * 1.0001
 
         self._color_map_grid = np.empty(
             COLOR_MAP_GRID_SIZE * COLOR_MAP_GRID_SIZE * 4, dtype=np.float32
