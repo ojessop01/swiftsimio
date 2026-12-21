@@ -1258,7 +1258,16 @@ class cosmo_array(unyt_array):
             return obj
 
         if isinstance(input_array, cosmo_array):
-            obj = input_array.view(cls)
+            obj = super().__new__(
+                cls,
+                input_array,
+                units=units,
+                registry=registry,
+                dtype=dtype,
+                name=input_array.name if name is None else name,
+            )
+            # unyt doesn't know about our attributes:
+            _copy_cosmo_array_attributes(input_array, obj)
             if comoving is None:
                 # we could be dealing with unyt creating an object for us so copy the
                 # value across to avoid defaulting to None

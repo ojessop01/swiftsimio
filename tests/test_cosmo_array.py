@@ -255,6 +255,30 @@ class TestCosmoArrayInit:
         assert hasattr(arr, "comoving")
         assert isinstance(arr, cosmo_array)
 
+    def test_init_from_cosmo_array(self):
+        """Check that units, dtype and name are used when given a cosmo_array."""
+        inp = cosmo_array(
+            [1.0, 2.0],
+            u.Mpc,
+            comoving=True,
+            scale_factor=0.5,
+            scale_exponent=1,
+            name="input",
+        )
+        arr = cosmo_array(inp, u.kpc, dtype=np.float32, name="output")
+        # like unyt_array, this sets the units rather than converting to them
+        assert arr.units == u.unyt_array(to_ua(inp), u.kpc).units == u.kpc
+        assert np.allclose(arr.to_value(u.kpc), [1.0, 2.0])
+        assert arr.dtype == np.float32
+        assert arr.name == "output"
+        assert arr.comoving is True
+        assert arr.cosmo_factor == inp.cosmo_factor
+        # the input is not affected, and is still used for anything not provided:
+        assert inp.units == u.Mpc
+        assert cosmo_array(inp).units == u.Mpc
+        assert cosmo_array(inp).name == "input"
+        assert np.shares_memory(cosmo_array(inp), inp)
+
     def test_init_from_list_of_unyt_arrays(self):
         """
         Check initializing from a list of unyt_array's.
