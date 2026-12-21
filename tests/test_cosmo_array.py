@@ -1325,6 +1325,18 @@ class TestPickle:
             assert getattr(unpickled_ca, attr_name) == attr_value
 
 
+@pytest.mark.skipif(
+    NUMPY_VERSION < Version("2.1.0"), reason="min and max added in numpy 2.1"
+)
+def test_clip_min_max():
+    """Check that np.clip accepts ``min`` and ``max`` like ``a_min`` and ``a_max``."""
+    x = ca(np.arange(5))
+    res = np.clip(x, min=cq(1), max=cq(3))
+    assert np.array_equal(res, np.clip(x, cq(1), cq(3)))
+    assert res.comoving is False
+    assert res.cosmo_factor == x.cosmo_factor
+
+
 class TestPhysicalComovingConversion:
     """Test converting between comoving and physical quantities."""
 
