@@ -115,7 +115,7 @@ def swiftsnap() -> None:
         exit(0)
 
     if args.scale_factor:
-        scale_factors = [f"{snap.a:.4g}" for snap in metadata_list]
+        scale_factors = [f"{snap.scale_factor:.4g}" for snap in metadata_list]
         print("\n".join(scale_factors))
         exit(0)
 
@@ -163,7 +163,7 @@ def swiftsnap() -> None:
         print()
 
         # Current state information
-        time_string = f"Simulation state: z={data.z:.4g}, a={data.a:.4g}, t={data.time.to(data.units.time.units):.4g}"
+        time_string = f"Simulation state: z={data.z:.4g}, a={data.scale_factor:.4g}, t={data.time.to(data.units.time.units):.4g}"
         print(f"{time_string}")
         print()
         try:
