@@ -420,7 +420,8 @@ class ImageCmap2D(Cmap2D):
             )
 
         self._color_map_grid = (
-            np.array(Image.open(self.filename)).astype(np.float32) / 255.0
+            np.array(Image.open(self.filename).convert("RGBA")).astype(np.float32)
+            / 255.0
         )
 
         return
