@@ -1,5 +1,6 @@
 """Reader for the statistics file."""
 
+import numpy as np
 import unyt
 import re
 
@@ -50,7 +51,7 @@ class SWIFTStatisticsFile(object):
         regex_name = re.compile(r"# \(([0-9]*)\) +([^\.\n]*)")
         regex_unit = re.compile(r"# *Unit = ([^\s]+) ?(.*)")
 
-        while lines[current_line].startswith("#"):
+        while current_line < len(lines) and lines[current_line].startswith("#"):
             # Regex match each line to see if it is a unit
             # or a name
 
@@ -81,7 +82,7 @@ class SWIFTStatisticsFile(object):
         # The last line will be the names, so extract those here.
         header_snake_case_names = [
             x.replace(".", "").replace(" ", "_").replace("\n", "").lower()
-            for x in re.split(r"\s{2,}", lines[current_line - 1][1:])
+            for x in re.split(r"\s{2,}", lines[current_line - 1][1:].strip())
             if x != ""
         ]
 
@@ -95,7 +96,10 @@ class SWIFTStatisticsFile(object):
 
     def _process_raw_lines(self) -> None:
         """Process the raw string lines read out of the header."""
-        arrays = list_of_strings_to_arrays(lines=self.raw_lines)
+        if self.raw_lines:
+            arrays = list_of_strings_to_arrays(lines=self.raw_lines)
+        else:  # only a header, nothing has been logged yet
+            arrays = [np.array([]) for _ in self.header_names]
 
         for array, header_name, header_snake_case_name in zip(
             arrays, self.header_names, self.header_snake_case_names
