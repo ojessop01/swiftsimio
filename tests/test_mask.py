@@ -1,12 +1,13 @@
 """Tests the masking using some test data."""
 
 import warnings
+import h5py
 import pytest
 from swiftsimio import load, cosmo_array, cosmo_quantity
 from swiftsimio._file_utils import open_path_or_handle
 import numpy as np
 import unyt as u
-from .helper import _mask_without_warning as mask
+from .helper import _mask_without_warning as mask, create_two_type_writer
 
 
 def test_reading_select_region_spatial(cosmological_volume):
@@ -252,6 +253,49 @@ def test_mask_entire_box(cosmological_volume):
     mask_region.constrain_spatial(restrict=restrict)
     for group_mask in mask_region.cell_mask.values():
         assert group_mask.all()
+
+
+@pytest.mark.parametrize("first_cell", (0, 1))
+def test_mask_unsorted_cells_with_no_gas(first_cell, tmp_path):
+    """
+    Check that we read the right particles if cells are out of order and some are empty.
+
+    With MPI the cells are not written in order. If a cell has no gas then its offset
+    for gas is the same as the next cell, but for dark matter they are still different.
+    """
+    testfile = tmp_path / "unsorted_cells.hdf5"
+    n_p = 1000
+    writer = create_two_type_writer(n_p=n_p)
+    writer.write(testfile)
+    other_cell = 1 - first_cell  # has all of the gas
+    n_first = 400  # number of dark matter particles in first_cell
+    gas_counts, dm_counts, dm_offsets = np.zeros((3, 2), dtype=int)
+    gas_counts[other_cell] = n_p
+    dm_counts[first_cell], dm_counts[other_cell] = n_first, n_p - n_first
+    dm_offsets[other_cell] = n_first
+    with h5py.File(testfile, "r+") as f:
+        boxsize = f["Header"].attrs["BoxSize"]
+        cells = f.create_group("Cells")
+        cells.create_group("Meta-data").attrs["size"] = boxsize * [0.5, 1, 1]
+        cells["Meta-data"].attrs["dimension"] = [2, 1, 1]
+        cells["Meta-data"].attrs["nr_cells"] = [2]
+        cells["Centres"] = boxsize * [[0.25, 0.5, 0.5], [0.75, 0.5, 0.5]]
+        cells["Counts/PartType0"] = gas_counts
+        cells["Counts/PartType1"] = dm_counts
+        cells["OffsetsInFile/PartType0"] = [0, 0]
+        cells["OffsetsInFile/PartType1"] = dm_offsets
+
+    ids = load(testfile).dark_matter.particle_ids
+    # select the entire box, then each cell
+    for x_range, selection in (
+        ([0, 1], np.s_[:]),
+        ([0.5 * first_cell + 0.1, 0.5 * first_cell + 0.4], np.s_[:n_first]),
+        ([0.5 * other_cell + 0.1, 0.5 * other_cell + 0.4], np.s_[n_first:]),
+    ):
+        m = mask(testfile, safe_padding=False)
+        m.constrain_spatial([[x * m.metadata.boxsize[0] for x in x_range], None, None])
+        data = load(testfile, mask=m)
+        assert np.array_equal(data.dark_matter.particle_ids, ids[selection])
 
 
 def test_invalid_mask_interval(cosmological_volume):
