@@ -700,6 +700,43 @@ def _passthrough_cosmo_factor(
         return cf
 
 
+def _copysign_cosmo_factor(
+    cf1: "objects.cosmo_factor",
+    cf2: "objects.cosmo_factor | None" = None,
+    **kwargs: Any,
+) -> "objects.cosmo_factor":
+    """
+    Handle the :class:`~swiftsimio.objects.cosmo_factor`s for the ``copysign`` ufunc.
+
+    The second argument only provides a sign, so its exponent doesn't matter.
+
+    Parameters
+    ----------
+    cf1 : swiftsimio.objects.cosmo_factor
+        :class:`~swiftsimio.objects.cosmo_factor` for the first ``copysign`` argument.
+
+    cf2 : swiftsimio.objects.cosmo_factor
+        :class:`~swiftsimio.objects.cosmo_factor` for the second ``copysign`` argument,
+        omitted for methods with one argument like ``np.copysign.reduce``.
+
+    **kwargs : Any
+        Arbitrary kwargs.
+
+    Returns
+    -------
+    ~swiftsimio.objects.cosmo_factor
+        The :class:`~swiftsimio.objects.cosmo_factor` of the first argument.
+
+    Raises
+    ------
+    ValueError
+        If the two arguments have different scale factors.
+    """
+    if cf1 is not None and cf2 is not None and cf1.scale_factor != cf2.scale_factor:
+        raise ValueError(f"Arguments have cosmo_factors that differ: {cf1} and {cf2}.")
+    return cf1
+
+
 def _return_without_cosmo_factor(
     cf: "objects.cosmo_factor",
     cf2: "objects.cosmo_factor | _NoValueType" = np._NoValue,

@@ -557,6 +557,26 @@ class TestCosmoArrayUfuncs:
         assert res.comoving is False
         assert res.cosmo_factor.a_factor == 1  # also ensures cosmo_factor present
 
+    def test_copysign_ufunc(self):
+        """Test that we can copy the sign of an array that scales differently."""
+        inp1 = cosmo_array(
+            [1, 2],
+            u.kpc,
+            comoving=True,
+            cosmo_factor=cosmo_factor(a**1, scale_factor=0.5),
+        )
+        inp2 = cosmo_array(
+            [-3, 4],
+            u.km / u.s,
+            comoving=True,
+            cosmo_factor=cosmo_factor(a**0, scale_factor=0.5),
+        )
+        res = np.copysign(inp1, inp2)
+        assert np.allclose(res.to_value(u.kpc), [-1, 2])
+        assert res.comoving is True
+        assert res.cosmo_factor == inp1.cosmo_factor
+        assert np.copysign.reduce(inp1).cosmo_factor == inp1.cosmo_factor
+
     def test_comparison_ufunc(self):
         """Test the _comparison_cosmo_factor wrapper."""
         inp1 = cosmo_array(
