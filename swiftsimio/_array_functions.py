@@ -1626,9 +1626,16 @@ def histogramdd(  # noqa: ANN202
         ret_cfs = [_preserve_cosmo_factor(cf) for cf in helper_result["cfs"]]
         # bin edges are returned in the common state of all of the arguments
         helper_results = D * [helper_result]
+        # bins is a list so the helper doesn't convert arrays inside of it
+        bins = [
+            b.to(b.units, comoving=helper_result["comoving"])
+            if isinstance(b, objects.cosmo_array)
+            else b
+            for b in bins
+        ]
         counts, bins = unyt_histogramdd(
             helper_result["args"],
-            bins=helper_result["kwargs"]["bins"],
+            bins=bins,
             range=helper_result["kwargs"]["range"],
             density=density,
             weights=helper_result["kwargs"]["weights"],
