@@ -1366,6 +1366,17 @@ class TestPhysicalComovingConversion:
             assert np.allclose(arr.value, arr_copy.value / 1000 / 2)
         assert asserted
 
+    @pytest.mark.parametrize("comoving", (True, False, None))
+    def test_convert_to_units_only(self, comoving):
+        """Test that convert_to converts units if ``comoving`` is not provided."""
+        arr = cosmo_array(
+            [1.0], u.Mpc, comoving=comoving, scale_factor=0.5, scale_exponent=1
+        )
+        arr.convert_to(u.kpc)
+        assert arr.units == u.kpc
+        assert np.allclose(arr.to_value(u.kpc), [1000.0])
+        assert arr.comoving is comoving
+
     @pytest.mark.parametrize("valid_transform", (True, False))
     @pytest.mark.parametrize("starting_comoving", (True, False, None))
     def test_to_comoving(self, starting_comoving, valid_transform):
