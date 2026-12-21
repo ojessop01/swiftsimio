@@ -3152,10 +3152,8 @@ class _AHelper:
             A cosmo array or quantity based on the content of this helper and the
             ``other`` :class:`~swiftsimio.objects.cosmo_array`.
         """
-        if self._comoving:
-            other.convert_to_comoving()  # no-op if already comoving
-        elif self._comoving is False:
-            other.convert_to_physical()  # no-op if already physical
+        if self._comoving is not None and other.comoving is not self._comoving:
+            other = other.to(comoving=self._comoving)  # copy, don't modify the input
         return other.__class__(
             other.ndview,
             units=other.units * self.units,
