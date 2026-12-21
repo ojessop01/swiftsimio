@@ -575,6 +575,18 @@ class TestCosmoArrayUfuncs:
         assert res.all()
         assert isinstance(res, np.ndarray) and not isinstance(res, u.unyt_array)
 
+    def test_heaviside_ufunc(self):
+        """Test that the result of a step function doesn't scale with scale factor."""
+        inp = cosmo_array(
+            [-1, 2],
+            u.dimensionless,
+            comoving=True,
+            cosmo_factor=cosmo_factor(a**1, scale_factor=0.5),
+        )
+        res = np.heaviside(inp, inp)
+        assert res.cosmo_factor == cosmo_factor(a**0, scale_factor=0.5)
+        assert np.allclose(res.to_physical_value(u.dimensionless), [0, 1])
+
     def test_out_arg(self):
         """Test that our helpers can handle functions with an ``out`` kwarg."""
         inp = cosmo_array(

@@ -1157,7 +1157,7 @@ class cosmo_array(unyt_array):
         positive: _passthrough_cosmo_factor,
         divmod_: _passthrough_cosmo_factor,
         isnat: _return_without_cosmo_factor,
-        heaviside: _preserve_cosmo_factor,
+        heaviside: _arctan2_cosmo_factor,  # result is also independent of a
         matmul: _multiply_cosmo_factor,
         vecdot: _multiply_cosmo_factor,
     }
