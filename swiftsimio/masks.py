@@ -685,7 +685,8 @@ class SWIFTMask(HandleProvider):
                 counts = self.counts[count_name][self.cell_mask[count_name]]
                 offsets = self.offsets[count_name][self.cell_mask[count_name]]
 
-                this_mask = [[o, c + o] for c, o in zip(counts, offsets)]
+                # use the same "empty" mask as ranges_from_array if there are no cells
+                this_mask = [[o, c + o] for c, o in zip(counts, offsets)] or [[0, 0]]
 
                 setattr(self, data_name, np.array(this_mask))
                 setattr(self, f"{data_name}_size", np.sum(counts))
