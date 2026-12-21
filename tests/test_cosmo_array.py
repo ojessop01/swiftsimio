@@ -3,6 +3,7 @@
 from typing import Callable
 from io import StringIO
 import pytest
+import operator
 import os
 import warnings
 import numpy as np
@@ -14,6 +15,7 @@ from swiftsimio.objects import (
     cosmo_quantity,
     cosmo_factor,
     a,
+    _AHelper,
     InvalidConversionError,
 )
 from importlib.metadata import version
@@ -1298,6 +1300,31 @@ class TestMultiplicationByUnyt:
                 multiplied_by_unyt.to_value(multiplied_by_quantity.units),
                 multiplied_by_quantity.to_value(multiplied_by_quantity.units),
             )
+
+    @pytest.mark.parametrize("b", (2, 2.0, np.array([2.0, 2.0])))
+    def test_inplace_with_numbers(self, b):
+        """Test that views are modified by in-place multiplication and division."""
+        arr = cosmo_array(
+            [1.0, 2.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        view = arr[:]
+        view *= b
+        assert np.allclose(arr.to_value(u.Mpc), [2.0, 4.0])
+        view /= b
+        assert np.allclose(arr.to_value(u.Mpc), [1.0, 2.0])
+        assert view.comoving is True
+        assert view.cosmo_factor == arr.cosmo_factor
+
+    @pytest.mark.parametrize("b", (u.s, 2.0 * u.s, _AHelper(scale_factor=0.5).comoving))
+    def test_inplace_with_units(self, b):
+        """Test that views are not modified if this would make their units incorrect."""
+        arr = cosmo_array(
+            [1.0, 2.0], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        for func in (operator.imul, operator.itruediv):
+            func(arr[:], b)
+            assert np.array_equal(arr.to_value(u.Mpc), [1.0, 2.0])
+            assert arr.cosmo_factor == cosmo_factor(a**1, 0.5)
 
 
 class TestPickle:
