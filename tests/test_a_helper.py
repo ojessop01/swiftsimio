@@ -113,6 +113,19 @@ def test_multiply_cosmo_with_ahelper(
         )
 
 
+@pytest.mark.parametrize("comoving", (True, False))
+def test_multiply_cosmo_input_unmodified(comoving):
+    """Test that multiplying by the helper doesn't convert the input in place."""
+    a = _AHelper(scale_factor=0.5)
+    x = cosmo_array(
+        [1.0, 2.0], u.Mpc, comoving=comoving, scale_factor=0.5, scale_exponent=1
+    )
+    result = x * (a.physical if comoving else a.comoving)
+    assert result.comoving is not comoving
+    assert x.comoving is comoving
+    assert np.allclose(x.to_value(u.Mpc), [1.0, 2.0])
+
+
 @pytest.mark.parametrize("data", (10.0, np.array([1.0, 2.0])))
 @pytest.mark.parametrize("com_or_phys", ("comoving", "physical"))
 @pytest.mark.parametrize("scale_exponent", (1, None))
@@ -186,7 +199,9 @@ def test_division(data, order):
     if isinstance(cosmo, _AHelper):
         assert cosmo._comoving == a._comoving
     else:
-        assert cosmo.comoving == getattr(data, "comoving", a._comoving)
+        assert cosmo.comoving == (
+            a._comoving if order == "a_data" else getattr(data, "comoving", a._comoving)
+        )
     if isinstance(cosmo, _AHelper):
         assert cosmo.scale_factor == scale_factor
     else:
