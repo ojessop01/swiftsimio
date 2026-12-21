@@ -305,3 +305,18 @@ def test_reading_empty_dataset(cosmological_volume, tmp_path_factory):
 
     # clean up
     remove(output_filename)
+
+
+def test_array_names(cosmological_volume_only_single_local):
+    """Check that array names mention columns only for named columns, masked or not."""
+    m = mask(cosmological_volume_only_single_local)
+    m.constrain_spatial([[0 * b, 0.1 * b] for b in m.metadata.boxsize])
+    for data in (
+        load(cosmological_volume_only_single_local),
+        load(cosmological_volume_only_single_local, mask=m),
+    ):
+        assert "Column" not in data.gas.masses.name
+        assert "Column" not in data.gas.coordinates.name
+        assert data.gas.element_mass_fractions.carbon.name.endswith(
+            "[Column 2, carbon]"
+        )
