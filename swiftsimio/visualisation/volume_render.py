@@ -276,7 +276,7 @@ def render_voxels_to_array(data: np.array, center: float, width: float) -> np.ar
     np.ndarray
         The 2D image array.
     """
-    output = np.zeros((data.shape[0], data.shape[1]))
+    output = np.zeros((data.shape[1], data.shape[0]))  # [j, i] for imshow
 
     for i in range(data.shape[0]):
         for j in range(data.shape[1]):
