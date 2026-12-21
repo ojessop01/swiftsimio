@@ -1541,6 +1541,19 @@ def test_nongas_smoothing_lengths(cosmological_volume_only_single_local):
     return
 
 
+def test_histogram_without_masses(cosmological_volume_only_single_local):
+    """Check that the histogram backend doesn't need a dataset called masses."""
+    data = load(cosmological_volume_only_single_local)
+    assert not hasattr(data.black_holes, "masses")
+    img = project_pixel_grid(
+        data.black_holes, 32, project="dynamical_masses", backend="histogram"
+    )
+    pixel_area = data.metadata.boxsize[0] * data.metadata.boxsize[1] / 32**2
+    assert np.allclose(
+        np.sum(img * pixel_area), np.sum(data.black_holes.dynamical_masses)
+    )
+
+
 class TestPowerSpectrum:
     """Tests for the visualisation module's power spectrum tools."""
 
