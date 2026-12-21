@@ -11,7 +11,8 @@ __all__ = [
 ]
 
 backends_get_hsml = {
-    "histogram": lambda data: np.empty_like(data.masses),
+    # not used, don't copy the shape of masses because some particle types have none
+    "histogram": lambda data: np.zeros_like(data.coordinates[:, 0]),
     "sph": _sph_get_hsml,
     "nearest_neighbours": _nearest_neighbours_get_hsml,
 }
