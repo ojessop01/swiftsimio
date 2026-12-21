@@ -1077,6 +1077,19 @@ class TestNumpyFunctions:
             np.where(sel, arr1, arr2) == cosmo_array([arr2[0], arr2[1], arr1[2]])
         ).all()
 
+    @pytest.mark.parametrize("func", ("choose", "select"))
+    def test_choices_with_mixed_comoving(self, func):
+        """Make sure that choices are converted to match, and the result is labelled."""
+        physical = ca(np.ones(2))
+        comoving = physical.to_comoving()
+        if func == "choose":
+            res = np.choose([0, 1], [physical, comoving])
+        else:
+            res = np.select([[True, False]], [physical], default=comoving)
+        assert res.comoving is True
+        assert res.cosmo_factor == physical.cosmo_factor
+        assert np.allclose(res.to_physical_value(u.Mpc), 1)
+
 
 class TestCosmoQuantity:
     """
