@@ -406,9 +406,10 @@ def generate_setter(
         if dimensions != 1:
             if isinstance(value, cosmo_array):
                 if value.units.dimensions == dimensions:
-                    value.convert_to_base(unit_system)
-                    value.convert_to_comoving()
-                    setattr(self, f"_{name}", value)
+                    # in_base makes a copy so that we don't modify the input
+                    converted_value = value.in_base(unit_system)
+                    converted_value.convert_to_comoving()
+                    setattr(self, f"_{name}", converted_value)
                 else:
                     raise unyt.exceptions.InvalidUnitEquivalence(
                         f"Convert to {name}", value.units.dimensions, dimensions
