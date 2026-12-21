@@ -586,6 +586,8 @@ class TestCosmoArrayUfuncs:
         res = np.heaviside(inp, inp)
         assert res.cosmo_factor == cosmo_factor(a**0, scale_factor=0.5)
         assert np.allclose(res.to_physical_value(u.dimensionless), [0, 1])
+        res = np.heaviside.reduce(inp)
+        assert res.cosmo_factor == cosmo_factor(a**0, scale_factor=0.5)
 
     def test_out_arg(self):
         """Test that our helpers can handle functions with an ``out`` kwarg."""
