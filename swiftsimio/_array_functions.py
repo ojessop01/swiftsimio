@@ -2304,10 +2304,10 @@ def unwrap(  # noqa: ANN202
     helper_result = _prepare_array_func_args(
         p, discont=discont, axis=axis, period=period
     )
+    # discont and period have defaults without a cosmo_factor, only check if provided
     ret_cf = _preserve_cosmo_factor(
         helper_result["cfs"][0],
-        helper_result["kw_cfs"]["discont"],
-        helper_result["kw_cfs"]["period"],
+        *[cf for cf in helper_result["kw_cfs"].values() if cf is not None],
     )
     res = unyt_unwrap(*helper_result["args"], **helper_result["kwargs"])
     return _return_helper(res, helper_result, ret_cf)
