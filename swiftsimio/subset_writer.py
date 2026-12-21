@@ -139,6 +139,7 @@ def _find_links(
     link_names: list = [],
     link_paths: list = [],
     path: str | None = None,
+    recurse: bool = False,
 ) -> tuple[list[str], list[str]]:
     """
     Recursively find all of the links in the snapshot and write them to a list.
@@ -157,6 +158,9 @@ def _find_links(
     path : str, optional
         The path to the current location in the snapshot.
 
+    recurse : bool
+        Whether this is a recursive call.
+
     Returns
     -------
     list of str
@@ -165,14 +169,15 @@ def _find_links(
     list of str
         List of the paths in ``input_file``.
     """
+    if not recurse:
+        link_names = []
+        link_paths = []
     if path is not None:
         keys = input_file[path].keys()
     else:
         keys = input_file.keys()
         path = ""
 
-    link_names = []
-    link_paths = []
     for key in keys:
         subpath = f"{path}/{key}"
         dataset = input_file.get(subpath, getlink=True)
@@ -181,7 +186,7 @@ def _find_links(
             link_paths.append(dataset.path)
         elif getattr(input_file[subpath], "keys", lambda: None)() is not None:
             # has `keys` so it's not a Dataset
-            _find_links(input_file, link_names, link_paths, subpath)
+            _find_links(input_file, link_names, link_paths, subpath, recurse=True)
 
     return link_names, link_paths
 
@@ -343,10 +348,13 @@ def _write_datasubset(
     links_list : list
         Names of links found in the snapshot.
     """
-    skip_list = links_list.copy()
-    skip_list.extend(["Cells", "SubgridScheme", "PartTypeNames"])
+    skip_list = ["Cells", "SubgridScheme", "PartTypeNames"]
     if mask is not None:
         for name in dataset_names:
+            # the name of a link can be contained in the name of a dataset, for example
+            # SmoothingLength and SmoothingLengths, so match the entire name
+            if any(f"{name}/".startswith(f"/{link}/") for link in links_list):
+                continue
             if any([substr for substr in skip_list if substr in name]):
                 continue
 

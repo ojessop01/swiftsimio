@@ -5,7 +5,7 @@ import h5py
 import numpy as np
 from swiftsimio.subset_writer import write_subset
 from swiftsimio import load, SWIFTDataset
-from .helper import _mask_without_warning as mask
+from .helper import _mask_without_warning as mask, create_minimal_writer
 import os
 from pathlib import Path
 
@@ -176,6 +176,44 @@ def test_masking_subset(snapshot_or_soap, tmp_path_factory):
     compare_data_contents(d_full, d_sub)
     # clean up
     os.remove(outfile)
+
+
+def test_subset_links(tmp_path):
+    """Check that links inside of particle groups are still links in the subset."""
+    testfile, outfile = tmp_path / "links.hdf5", tmp_path / "links_subset.hdf5"
+    # Writer creates links to SmoothingLengths and InternalEnergy in PartType0
+    create_minimal_writer(n_p=1000).write(testfile)
+    with h5py.File(testfile, "r+") as f:
+        n_p = f["PartType0/Masses"].size
+        boxsize = f["Header"].attrs["BoxSize"]
+        cells = f.create_group("Cells")
+        cells.create_group("Meta-data").attrs["size"] = boxsize * [0.5, 1, 1]
+        cells["Meta-data"].attrs["dimension"] = [2, 1, 1]
+        cells["Meta-data"].attrs["nr_cells"] = [2]
+        cells["Centres"] = boxsize * [[0.25, 0.5, 0.5], [0.75, 0.5, 0.5]]
+        cells["Counts/PartType0"] = [n_p // 2, n_p - n_p // 2]
+        cells["OffsetsInFile/PartType0"] = [0, n_p // 2]
+
+    m = mask(testfile, safe_padding=False)
+    m.constrain_spatial(
+        [[0.1 * m.metadata.boxsize[0], 0.4 * m.metadata.boxsize[0]], None, None]
+    )
+    write_subset(outfile, m)
+    with h5py.File(testfile, "r") as full, h5py.File(outfile, "r") as subset:
+        assert subset["PartType0"].keys() == full["PartType0"].keys()
+        for link, target in (
+            ("SmoothingLength", "SmoothingLengths"),
+            ("InternalEnergies", "InternalEnergy"),
+        ):
+            assert isinstance(
+                subset["PartType0"].get(link, getlink=True), h5py.SoftLink
+            )
+            assert not isinstance(
+                subset["PartType0"].get(target, getlink=True), h5py.SoftLink
+            )
+            assert np.array_equal(
+                subset["PartType0"][link], full["PartType0"][target][: n_p // 2]
+            )
 
 
 def test_snap_subset_header(cosmological_volume_only_single_local, tmp_path_factory):
