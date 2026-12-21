@@ -2090,13 +2090,19 @@ def savetxt(  # noqa numpydoc ignore=GL08
 
 @implements(np.apply_over_axes)
 def apply_over_axes(func, a, axes):  # noqa:ANN001,ANN202 numpydoc ignore=GL08
-    res = func(a, axes[0])
-    if len(axes) > 1:
-        # this function is recursive by nature,
-        # here we intentionally do not call the base _implementation
-        return np.apply_over_axes(func, res, axes[1:])
-    else:
-        return res
+    # Same as the numpy implementation, which would drop our attributes.
+    # The number of dimensions is preserved so that the remaining axes are still valid.
+    res = a
+    for axis in np.atleast_1d(axes):
+        reduced = func(res, axis)
+        if reduced.ndim != res.ndim:
+            reduced = np.expand_dims(reduced, axis)
+            if reduced.ndim != res.ndim:
+                raise ValueError(
+                    "function is not returning an array of the correct shape"
+                )
+        res = reduced
+    return res
 
 
 @implements(np.fill_diagonal)

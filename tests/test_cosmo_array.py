@@ -1030,6 +1030,17 @@ class TestNumpyFunctions:
         """Make sure that we convert to a cosmo_quantity when we reshape to a scalar."""
         assert isinstance(ca(np.ones(1)).reshape(tuple()), cosmo_quantity)
 
+    @pytest.mark.parametrize("axes", (0, [0, 2], [2, 0], (0, 1, 2), [-1, 0]))
+    def test_apply_over_axes(self, axes):
+        """Make sure that we get the same shape as numpy when we reduce over axes."""
+        x = np.arange(24).reshape((2, 3, 4))
+        expected = np.apply_over_axes(np.sum, x, axes)
+        res = np.apply_over_axes(np.sum, ca(x), axes)
+        assert res.shape == expected.shape
+        assert np.allclose(res.to_value(u.Mpc), expected)
+        assert res.comoving is False
+        assert res.cosmo_factor == cosmo_factor(a**1, 0.5)
+
     def test_iter(self):
         """Make sure that we get cosmo_quantity's when iterating over a cosmo_array."""
         for cq in ca(np.arange(3)):
