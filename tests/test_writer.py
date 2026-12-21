@@ -35,6 +35,24 @@ def test_scale_factor_written(simple_snapshot_data, tmp_path_factory):
     assert dat.metadata.scale_factor == w.scale_factor
 
 
+@pytest.mark.parametrize("scale_exponent", (-2, 0, 0.5, 1, 1.0, 2))
+def test_scale_exponent_written(scale_exponent, simple_writer, tmp_path):
+    """Check that the exponent of the scale factor is written and read correctly."""
+    testfile = tmp_path / "scale_exponent.hdf5"
+    simple_writer.gas.velocities = cosmo_array(
+        np.ones(simple_writer.gas.coordinates.shape),
+        u.km / u.s,
+        comoving=True,
+        scale_factor=simple_writer.scale_factor,
+        scale_exponent=scale_exponent,
+    )
+    simple_writer.write(testfile)
+    with h5py.File(testfile, "r") as handle:
+        attrs = handle["PartType0/Velocities"].attrs
+        assert np.isclose(attrs["a-scale exponent"][0], scale_exponent)
+        assert handle["PartType0/Masses"].attrs["a-scale exponent"][0] == 0
+
+
 def test_write_non_required_field(simple_writer, tmp_path_factory):
     """
     Try to write a non-required field with the writer.
