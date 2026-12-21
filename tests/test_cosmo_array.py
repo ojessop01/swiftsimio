@@ -824,6 +824,18 @@ class TestNumpyFunctions:
                 ],
             )
 
+    def test_svd(self):
+        """Make sure that singular values are cosmo_array with and without U and Vh."""
+        x = ca(2 * np.eye(3))
+        U, s, Vh = np.linalg.svd(x)
+        for res in (s, np.linalg.svd(x, compute_uv=False)):
+            assert isinstance(res, cosmo_array)
+            assert np.allclose(res.to_value(u.Mpc), 2)
+            assert res.comoving is False
+            assert res.cosmo_factor == x.cosmo_factor
+        assert not isinstance(U, u.unyt_array)
+        assert not isinstance(Vh, u.unyt_array)
+
     # the combinations of units and cosmo_factors is nonsense but it's just for testing...
     @pytest.mark.parametrize(
         "func_args",

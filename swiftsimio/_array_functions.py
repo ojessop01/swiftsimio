@@ -1417,9 +1417,17 @@ implements(np.linalg.tensorinv)(
 implements(np.linalg.pinv)(
     _default_unary_wrapper(unyt_linalg_pinv, _reciprocal_cosmo_factor)
 )
-implements(np.linalg.svd)(
-    _default_unary_wrapper(unyt_linalg_svd, _preserve_cosmo_factor)
-)
+
+
+@implements(np.linalg.svd)
+def linalg_svd(a, *args, **kwargs):  # noqa: ANN001,ANN002,ANN003,ANN202 numpydoc ignore=GL08
+    helper_result = _prepare_array_func_args(a, *args, **kwargs)
+    ret_cf = _preserve_cosmo_factor(helper_result["cfs"][0])
+    ress = unyt_linalg_svd(*helper_result["args"], **helper_result["kwargs"])
+    if isinstance(ress, tuple):
+        # U and Vh are dimensionless
+        return (ress[0], _return_helper(ress[1], helper_result, ret_cf), ress[2])
+    return _return_helper(ress, helper_result, ret_cf)
 
 
 @implements(np.histogram)
