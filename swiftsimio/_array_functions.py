@@ -2217,8 +2217,11 @@ def clip(  # noqa: ANN202
     max=np._NoValue,  # noqa: ANN001
     **kwargs,  # noqa: ANN003
 ):  # numpydoc ignore=GL08
-    # can't work out how to properly handle min and max,
-    # just leave them in kwargs I guess (might be a numpy version conflict?)
+    # numpy>=2.1 has min and max as alternative names for a_min and a_max
+    if min is not np._NoValue:
+        a_min = min
+    if max is not np._NoValue:
+        a_max = max
     helper_result = _prepare_array_func_args(
         a, a_min=a_min, a_max=a_max, out=out, **kwargs
     )
