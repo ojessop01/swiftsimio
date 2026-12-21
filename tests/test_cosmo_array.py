@@ -211,6 +211,22 @@ class TestCosmoArrayInit:
         assert hasattr(arr, "comoving")
         assert isinstance(arr, cosmo_array)
 
+    @pytest.mark.parametrize("package", ("astropy", "pint"))
+    def test_valid_transform_from_other_packages(self, package):
+        """Check that ``valid_transform`` is set when converting from other packages."""
+        pytest.importorskip(package)
+        if package == "astropy":
+            from astropy.units import kpc
+
+            func, inp = cosmo_array.from_astropy, [1.0, 2.0] * kpc
+        else:
+            from pint import UnitRegistry
+
+            func, inp = cosmo_array.from_pint, UnitRegistry().Quantity([1.0], "kpc")
+        kwargs = dict(comoving=False, cosmo_factor=cosmo_factor(a**1, 0.5))
+        assert func(inp, valid_transform=False, **kwargs).valid_transform is False
+        assert func(inp, valid_transform=True, **kwargs).valid_transform is True
+
     def test_init_from_list(self):
         """Check initializing from a list of values."""
         arr = cosmo_array(
