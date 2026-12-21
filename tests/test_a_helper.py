@@ -204,6 +204,23 @@ def test_division(data, order):
         assert cosmo.cosmo_factor.a_factor == scale_factor**expected_exponent
 
 
+def test_division_units():
+    """Test that units attached to the helper are inverted when dividing by it."""
+    cMpc = u.Mpc * _AHelper(scale_factor=0.5).comoving
+    x = cosmo_quantity(3, u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1)
+    for result, value, units, scale_exponent in (
+        (6 / cMpc, 6, u.Mpc**-1, -1),
+        (cMpc / 2, 0.5, u.Mpc, 1),
+        (cMpc / u.s, 1, u.Mpc / u.s, 1),
+        (np.array([6.0]) / cMpc, 6, u.Mpc**-1, -1),
+        (x / cMpc, 3, u.dimensionless, 0),
+        (cMpc / x, 1 / 3, u.dimensionless, 0),
+    ):
+        assert result.units == units
+        assert np.allclose(result.to_value(units), value)
+        assert result.cosmo_factor == cosmo_factor.create(0.5, scale_exponent)
+
+
 def test_helper_available_from_metadata(cosmological_volume_only_single_local):
     """
     Test that the helper is available as a metadata attribute on datasets.
