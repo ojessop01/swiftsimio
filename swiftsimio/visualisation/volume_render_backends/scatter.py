@@ -8,6 +8,8 @@ import numpy as np
 from swiftsimio.accelerated import jit, NUM_THREADS, prange
 from swiftsimio.visualisation.slice_backends.sph import kernel, kernel_gamma
 
+BLOCK_SIZE = 256  # particles in each block that scatter_parallel can skip
+
 
 @jit(nopython=True, fastmath=True)
 def scatter(
@@ -220,6 +222,216 @@ def scatter(
     return image
 
 
+@jit(nopython=True, fastmath=True)
+def _periodic_copies(box: np.float64) -> tuple[int, int]:
+    """
+    Get the range of periodic copies that covers [0, 1], as in scatter.
+
+    Parameters
+    ----------
+    box : np.float64
+        Box size along one axis, or 0 if it is not periodic.
+
+    Returns
+    -------
+    tuple[int, int]
+        The first copy, and one past the last copy.
+    """
+    if box == 0.0:
+        return 0, 1
+    return -1, int(np.ceil(1 / box) + 1)
+
+
+@jit(nopython=True, fastmath=True)
+def _cells_reached(
+    position: np.float64, kernel_width: np.float64, res: int, start: int, stop: int
+) -> tuple[int, int]:
+    """
+    Get the range of cells along one axis that a particle contributes to.
+
+    Parameters
+    ----------
+    position : np.float64
+        Position of the particle along the axis.
+
+    kernel_width : np.float64
+        Radius at which the kernel of the particle drops to zero.
+
+    res : int
+        The number of cells along the axis.
+
+    start : int
+        The first cell to consider.
+
+    stop : int
+        One past the last cell to consider.
+
+    Returns
+    -------
+    tuple[int, int]
+        The first cell, and one past the last cell.
+    """
+    if kernel_width < 1.0 / res * np.sqrt(3.0) / 2.0:
+        # Small enough that scatter uses a single cell
+        first = int(np.floor(res * position))
+        last = first + 1
+    else:
+        # Cells with their centre inside the kernel. scatter calculates distances
+        # from the 32 bit position, so do the same here.
+        centre = np.float32(position)
+        first = int(np.ceil((centre - kernel_width) * res - 0.5))
+        last = int(np.floor((centre + kernel_width) * res - 0.5)) + 1
+    return max(first, start), min(last, stop)
+
+
+@jit(nopython=True, fastmath=True, parallel=True)
+def _block_ranges(
+    x: np.float64, h: np.float32, res: int, box_x: np.float64
+) -> np.ndarray:
+    """
+    Get the range of cells along one axis that each block of particles reaches.
+
+    Parameters
+    ----------
+    x : np.ndarray[np.float64]
+        Array of positions of the particles along the axis.
+
+    h : np.ndarray[np.float32]
+        Array of smoothing lengths of the particles.
+
+    res : int
+        The number of cells along the axis.
+
+    box_x : np.float64
+        Box size along the axis. Used for periodic wrapping.
+
+    Returns
+    -------
+    np.ndarray[np.int32]
+        The first cell, and one past the last cell, for each block.
+    """
+    number_of_blocks = (x.size + BLOCK_SIZE - 1) // BLOCK_SIZE
+    ranges = np.empty((number_of_blocks, 2), dtype=np.int32)
+    shift_min, shift_max = _periodic_copies(box_x)
+
+    for block in prange(number_of_blocks):
+        start, stop = res, 0
+        for i in range(block * BLOCK_SIZE, min((block + 1) * BLOCK_SIZE, x.size)):
+            for shift in range(shift_min, shift_max):
+                first, last = _cells_reached(
+                    x[i] + shift * box_x, kernel_gamma * h[i], res, 0, res
+                )
+                if first < last:
+                    start = min(start, first)
+                    stop = max(stop, last)
+        ranges[block, 0] = start
+        ranges[block, 1] = stop
+
+    return ranges
+
+
+@jit(nopython=True, fastmath=True)
+def _scatter_tile(
+    image: np.ndarray,
+    x: np.float64,
+    y: np.float64,
+    z: np.float64,
+    m: np.float32,
+    h: np.float32,
+    x_start: int,
+    x_stop: int,
+    y_start: int,
+    y_stop: int,
+    box_x: np.float64,
+    box_y: np.float64,
+    box_z: np.float64,
+) -> None:
+    """
+    Do the same as scatter, but only for the cells in one tile of an existing image.
+
+    Parameters
+    ----------
+    image : np.ndarray[np.float32, np.float32, np.float32]
+        Voxel grid to add the particles to.
+
+    x, y, z : np.ndarray[np.float64]
+        Arrays of positions of the particles.
+
+    m : np.ndarray[np.float32]
+        Array of masses (or otherwise weights) of the particles.
+
+    h : np.ndarray[np.float32]
+        Array of smoothing lengths of the particles.
+
+    x_start, x_stop : int
+        The first cell of the tile in x, and one past the last.
+
+    y_start, y_stop : int
+        The first cell of the tile in y, and one past the last.
+
+    box_x, box_y, box_z : np.float64
+        Box size along each axis. Used for periodic wrapping.
+    """
+    res = image.shape[2]
+    float_res = np.float32(res)
+    pixel_width = 1.0 / float_res
+    drop_to_single_cell = pixel_width * np.sqrt(3.0) / 2.0
+    inverse_cell_volume = float_res * float_res * float_res
+
+    xshift_min, xshift_max = _periodic_copies(box_x)
+    yshift_min, yshift_max = _periodic_copies(box_y)
+    zshift_min, zshift_max = _periodic_copies(box_z)
+
+    for x_pos_original, y_pos_original, z_pos_original, mass, hsml in zip(
+        x, y, z, m, h
+    ):
+        kernel_width = kernel_gamma * hsml
+
+        # loop over periodic copies of the particle, skipping those that miss the tile
+        for xshift in range(xshift_min, xshift_max):
+            x_pos = x_pos_original + xshift * box_x
+            x_first, x_last = _cells_reached(x_pos, kernel_width, res, x_start, x_stop)
+            if x_first >= x_last:
+                continue
+            for yshift in range(yshift_min, yshift_max):
+                y_pos = y_pos_original + yshift * box_y
+                y_first, y_last = _cells_reached(
+                    y_pos, kernel_width, res, y_start, y_stop
+                )
+                if y_first >= y_last:
+                    continue
+                for zshift in range(zshift_min, zshift_max):
+                    z_pos = z_pos_original + zshift * box_z
+                    z_first, z_last = _cells_reached(z_pos, kernel_width, res, 0, res)
+                    if z_first >= z_last:
+                        continue
+
+                    if kernel_width < drop_to_single_cell:
+                        image[x_first, y_first, z_first] += mass * inverse_cell_volume
+                        continue
+
+                    for cell_x in range(x_first, x_last):
+                        distance_x = (
+                            np.float32(cell_x) + 0.5
+                        ) * pixel_width - np.float32(x_pos)
+                        distance_x_2 = distance_x * distance_x
+                        for cell_y in range(y_first, y_last):
+                            distance_y = (
+                                np.float32(cell_y) + 0.5
+                            ) * pixel_width - np.float32(y_pos)
+                            distance_xy_2 = distance_x_2 + distance_y * distance_y
+                            if distance_xy_2 > kernel_width * kernel_width:
+                                continue
+                            # Looping over a slice from 0 lets numba vectorise this
+                            column = image[cell_x, cell_y, z_first:z_last]
+                            for i in range(column.size):
+                                distance_z = (
+                                    np.float32(np.int32(z_first + i)) + 0.5
+                                ) * pixel_width - np.float32(z_pos)
+                                r = np.sqrt(distance_xy_2 + distance_z * distance_z)
+                                column[i] += mass * kernel(r, kernel_width)
+
+
 @jit(nopython=True, fastmath=True, parallel=True)
 def scatter_parallel(
     x: np.float64,
@@ -290,41 +502,51 @@ def scatter_parallel(
 
     Notes
     -----
-    Explicitly defining the types in this function allows
-    for a 25-50% performance improvement. In our testing, using numpy
-    floats and integers is also an improvement over using the numba np.ones.
+    Each thread fills its own tiles of the grid (square in x and y, and the full
+    length in z), so the threads can share one grid. Particles are taken in order in
+    every tile, so the result is identical to that of scatter. Blocks of particles
+    that do not reach a tile are skipped, which works best if neighbouring particles
+    are close together in the arrays, as they are in snapshots.
     """
-    # Same as scatter, but executes in parallel! This is actually trivial,
-    # we just make NUM_THREADS images and add them together at the end.
-
-    number_of_particles = x.size
-    core_particles = number_of_particles // NUM_THREADS
-
     output = np.zeros((res, res, res), dtype=np.float32)
 
+    x_ranges = _block_ranges(x, h, res, box_x)
+    y_ranges = _block_ranges(y, h, res, box_y)
+
+    # At most 32 cells wide, and small enough to have at least 4 tiles per thread
+    tile_size = max(1, min(32, res // int(np.ceil(np.sqrt(4 * NUM_THREADS)))))
+    tiles_per_side = (res + tile_size - 1) // tile_size
+
     for thread in prange(NUM_THREADS):
-        # Left edge is easy, just start at 0 and go to 'final'
-        left_edge = thread * core_particles
+        # Deal the tiles out in turn, to spread dense regions over the threads
+        for tile in range(thread, tiles_per_side**2, NUM_THREADS):
+            x_start = (tile // tiles_per_side) * tile_size
+            y_start = (tile % tiles_per_side) * tile_size
+            x_stop = min(x_start + tile_size, res)
+            y_stop = min(y_start + tile_size, res)
 
-        # Right edge is harder in case of left over particles...
-        right_edge = thread + 1
-
-        if right_edge == NUM_THREADS:
-            right_edge = number_of_particles
-        else:
-            right_edge *= core_particles
-
-        # using kwargs is unsupported in numba
-        output += scatter(
-            x=x[left_edge:right_edge],
-            y=y[left_edge:right_edge],
-            z=z[left_edge:right_edge],
-            m=m[left_edge:right_edge],
-            h=h[left_edge:right_edge],
-            res=res,
-            box_x=box_x,
-            box_y=box_y,
-            box_z=box_z,
-        )
+            for block in range(x_ranges.shape[0]):
+                if (
+                    x_ranges[block, 0] < x_stop
+                    and x_ranges[block, 1] > x_start
+                    and y_ranges[block, 0] < y_stop
+                    and y_ranges[block, 1] > y_start
+                ):
+                    i = slice(block * BLOCK_SIZE, (block + 1) * BLOCK_SIZE)
+                    _scatter_tile(
+                        output,
+                        x[i],
+                        y[i],
+                        z[i],
+                        m[i],
+                        h[i],
+                        x_start,
+                        x_stop,
+                        y_start,
+                        y_stop,
+                        box_x,
+                        box_y,
+                        box_z,
+                    )
 
     return output

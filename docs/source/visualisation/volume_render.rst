@@ -419,8 +419,7 @@ represents the smoothed, volume rendered, version of the data.
 This API is available through
 :obj:`swiftsimio.visualisation.volume_render_backends.backends` and
 :obj:`swiftsimio.visualisation.volume_render_backends.backends_parallel` for parallel
-implementations. The parallel versions use significantly more memory as they allocate
-a thread-local image array for each thread, summing them in the end.
+implementations.
 
 To use this function, you will need:
 
