@@ -899,6 +899,43 @@ class TestVolumeRender:
 
         return
 
+    @pytest.mark.parametrize("box_size", [0.0, 0.6, 1.0])
+    @pytest.mark.parametrize("resolution", [5, 64, 77])
+    @pytest.mark.parametrize("number_of_parts", [200, 20000])
+    def test_volume_parallel_matches_serial_exactly(
+        self, box_size, resolution, number_of_parts
+    ):
+        """Check that the parallel scatter backend gives exactly the serial grid."""
+        rng = np.random.default_rng(seed=0)
+        # include particles outside [0, 1] whose kernels reach into the grid
+        coordinates = rng.uniform(-0.1, 1.1, (3, number_of_parts)).astype(np.float64)
+        # order the particles along x, as snapshots store them cell by cell, so
+        # that blocks of particles are skipped for most tiles
+        coordinates = coordinates[:, np.argsort(coordinates[0])]
+        # a wide range of kernel sizes, including kernels small enough to drop
+        # to a single cell and kernels spanning many tiles
+        hsml = np.exp(rng.uniform(np.log(1e-4), np.log(0.2), number_of_parts))
+        hsml = hsml.astype(np.float32)
+        masses = rng.random(number_of_parts).astype(np.float32)
+
+        kwargs = dict(
+            x=coordinates[0],
+            y=coordinates[1],
+            z=coordinates[2],
+            m=masses,
+            h=hsml,
+            res=resolution,
+            box_x=box_size,
+            box_y=box_size,
+            box_z=box_size,
+        )
+        image = volume_render_backends["scatter"](**kwargs)
+        image_par = volume_render_backends_parallel["scatter"](**kwargs)
+
+        assert np.array_equal(image, image_par)
+
+        return
+
     def test_volume_render_and_unfolded_deposit(self):
         """Test that volume render and unfolded deposit can give the same result."""
         x = np.array([100, 200])
