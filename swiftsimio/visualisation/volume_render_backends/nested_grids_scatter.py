@@ -58,6 +58,66 @@ from swiftsimio.visualisation.slice_backends.sph import (
     kernel_gamma,
     kernel_constant,
 )
+from swiftsimio.visualisation.volume_render_backends.scatter import (
+    BLOCK_SIZE,
+    _periodic_copies,
+)
+
+# Number of cells along z that are deposited together. A fixed number of cells can be
+# vectorised even if the kernel is small; numba does not vectorise groups of 8.
+GROUP_SIZE = 16
+
+
+@njit(
+    fastmath=True,
+    cache=True,
+    nogil=True,
+    boundscheck=False,
+    error_model="numpy",
+    inline="always",
+)
+def _deposit_cells(
+    destination: NDArray[np.float32],
+    first_cell: int,
+    number_of_cells: int,
+    dz_first: np.float32,
+    dx_dy_2: np.float32,
+    inverse_radius_cells: np.float32,
+    weighted_prefactor: np.float32,
+) -> None:
+    """
+    Add the kernel of one particle to consecutive cells along z.
+
+    Parameters
+    ----------
+    destination : np.ndarray[float32]
+        Flat output array.
+    first_cell : int
+        Index of the first cell in ``destination``.
+    number_of_cells : int
+        Number of cells to add to.
+    dz_first : float32
+        Distance along z from the particle to the centre of the first cell, in cells.
+    dx_dy_2 : float32
+        Squared distance in x and y from the particle to the cells.
+    inverse_radius_cells : float32
+        One over the kernel support radius, in cells.
+    weighted_prefactor : float32
+        Amplitude of the kernel, including the mass of the particle.
+    """
+    # Wendland-C2: W(r,H) = (21/2π) H⁻³ (1 - r/H)⁴ (1 + 4r/H), and zero if r > H
+    for i in range(number_of_cells):
+        dz = dz_first + np.float32(np.int32(i))
+        ratio = sqrt(dx_dy_2 + dz * dz) * inverse_radius_cells
+        one_minus_ratio = max(np.float32(1.0) - ratio, np.float32(0.0))
+        one_minus_ratio_2 = one_minus_ratio * one_minus_ratio
+        # An unsigned index cannot be negative. Checking for that stops vectorisation.
+        destination[np.uint64(first_cell + i)] += (
+            weighted_prefactor
+            * one_minus_ratio_2
+            * one_minus_ratio_2
+            * (np.float32(1.0) + np.float32(4.0) * ratio)
+        )
 
 
 @njit(
@@ -72,14 +132,16 @@ def _deposit_particle_flat(
     destination: NDArray[np.float32],
     level_offset: int,
     level_res: int,
-    level_plane: int,
     x_pos: np.float64,
     y_pos: np.float64,
     z_pos: np.float64,
-    mass_icv: np.float32,
-    weighted_prefactor: np.float32,
-    radius_cells_64: np.float64,
+    mass: np.float32,
+    kernel_width: np.float32,
     level: int,
+    tile_x_start: int,
+    tile_x_stop: int,
+    tile_y_start: int,
+    tile_y_stop: int,
     bounds_min: NDArray[np.int32],
     bounds_max: NDArray[np.int32],
 ) -> None:
@@ -91,10 +153,7 @@ def _deposit_particle_flat(
     bounding box of occupied coarse cells so that the collapse step only
     visits cells that were actually written.
 
-    All particle-invariant quantities (``weighted_prefactor``, ``radius_cells_64``,
-    ``mass_icv``) are pre-computed by the caller before the periodic-image loop.
-    Kernel distances are evaluated in cell-space coordinates so that the inner-loop
-    increment is exactly ``1.0`` and the z-loop runs without a branch.
+    Kernel distances are evaluated in cell-space coordinates.
 
     Parameters
     ----------
@@ -104,24 +163,22 @@ def _deposit_particle_flat(
         Index of the first cell belonging to this level in ``destination``.
     level_res : int32
         Number of cells along one axis at this level.
-    level_plane : int32
-        ``level_res**2`` — x-plane stride in the flat array.
     x_pos : float64
         Particle x coordinate in [0, 1].
     y_pos : float64
         Particle y coordinate in [0, 1].
     z_pos : float64
         Particle z coordinate in [0, 1].
-    mass_icv : float32
-        ``mass * level_res**3`` — used by the sub-pixel deposit path.
-    weighted_prefactor : float32
-        ``mass * (21 / 2 / np.pi) * H**-3``, where ``H = kernel_gamma * hsml`` is
-        the kernel support radius — kernel amplitude folded into one scalar.
-    radius_cells_64 : float64
-        ``kernel_gamma * hsml * level_res`` — kernel radius in cell units, kept
-        in float64 for accurate bounding-box derivation.
+    mass : float32
+        Mass or weight of the particle.
+    kernel_width : float32
+        ``kernel_gamma * hsml``, the kernel support radius.
     level : int32
         Hierarchy level of this particle.
+    tile_x_start, tile_x_stop : int
+        First x cell to write to at this level, and one past the last.
+    tile_y_start, tile_y_stop : int
+        First y cell to write to at this level, and one past the last.
     bounds_min : np.ndarray[int32, shape=(nlevels+1, 3)]
         Per-level bounding-box minimum cell indices (updated in-place).
     bounds_max : np.ndarray[int32, shape=(nlevels+1, 3)]
@@ -132,6 +189,8 @@ def _deposit_particle_flat(
     scaled_y_64 = np.float64(level_res) * y_pos
     scaled_z_64 = np.float64(level_res) * z_pos
 
+    # Kernel radius in cells; float64 for an accurate bounding box.
+    radius_cells_64 = np.float64(kernel_width) * np.float64(level_res)
     radius_cells_f32 = np.float32(radius_cells_64)
     maximal_index = level_res - 1
 
@@ -143,12 +202,13 @@ def _deposit_particle_flat(
         py = np.int32(floor(scaled_y_64))
         pz = np.int32(floor(scaled_z_64))
         if (
-            0 <= px <= maximal_index
-            and 0 <= py <= maximal_index
+            tile_x_start <= px < tile_x_stop
+            and tile_y_start <= py < tile_y_stop
             and 0 <= pz <= maximal_index
         ):
             flat_cell = level_offset + (px * level_res + py) * level_res + pz
-            destination[flat_cell] += mass_icv
+            float_res = np.float32(level_res)
+            destination[flat_cell] += mass * float_res * float_res * float_res
             if level != 0:
                 if px < bounds_min[level, 0]:
                     bounds_min[level, 0] = px
@@ -189,6 +249,11 @@ def _deposit_particle_flat(
     if z_stop > level_res:
         z_stop = level_res
 
+    x_start = max(x_start, tile_x_start)
+    x_stop = min(x_stop, tile_x_stop)
+    y_start = max(y_start, tile_y_start)
+    y_stop = min(y_stop, tile_y_stop)
+
     if x_start >= x_stop or y_start >= y_stop or z_start >= z_stop:
         return
 
@@ -206,100 +271,53 @@ def _deposit_particle_flat(
         if z_stop - 1 > bounds_max[level, 2]:
             bounds_max[level, 2] = z_stop - 1
 
-    # float32 particle positions for kernel arithmetic; inner-loop distances
-    # accumulate by exactly 1.0 rather than pixel_width, removing that multiply.
-    scaled_x_f32 = np.float32(scaled_x_64)
-    scaled_y_f32 = np.float32(scaled_y_64)
-    scaled_z_f32 = np.float32(scaled_z_64)
-    radius_cells_2_64 = radius_cells_64 * radius_cells_64
     inverse_radius_cells = np.float32(1.0) / radius_cells_f32
+    inverse_kernel_width = np.float32(1.0) / kernel_width
+    weighted_prefactor = (
+        mass
+        * np.float32(kernel_constant)
+        * inverse_kernel_width
+        * inverse_kernel_width
+        * inverse_kernel_width
+    )
 
-    # Single-cell fast path: evaluate the kernel once, no loop overhead. The
-    # bounding box only guarantees the cell centre is within the support along
-    # each axis separately, so check the full distance: outside the support the
-    # kernel is zero (the polynomial alone would turn positive again).
-    if x_stop - x_start == 1 and y_stop - y_start == 1 and z_stop - z_start == 1:
-        dx = np.float32(x_start) + np.float32(0.5) - scaled_x_f32
-        dy = np.float32(y_start) + np.float32(0.5) - scaled_y_f32
-        dz = np.float32(z_start) + np.float32(0.5) - scaled_z_f32
-        ratio = sqrt(dx * dx + dy * dy + dz * dz) * inverse_radius_cells
-        if ratio < np.float32(1.0):
-            one_minus_ratio = np.float32(1.0) - ratio
-            one_minus_ratio_2 = one_minus_ratio * one_minus_ratio
-            flat_cell = (
-                level_offset + (x_start * level_res + y_start) * level_res + z_start
-            )
-            destination[flat_cell] += (
-                weighted_prefactor
-                * one_minus_ratio_2
-                * one_minus_ratio_2
-                * (np.float32(1.0) + np.float32(4.0) * ratio)
-            )
-        return
+    # Round the number of cells along z up to whole groups. The extra cells lie
+    # outside the kernel, so nothing is added to them.
+    z_cells = -(-(z_stop - z_start) // GROUP_SIZE) * GROUP_SIZE
+    z_cells = min(z_cells, level_res)
+    z_start = min(z_start, level_res - z_cells)
+    dz_start = np.float32(np.float64(z_start) + 0.5 - scaled_z_64)
 
-    # General kernel loop in cell-space coordinates.
-    # Float64 is used only for per-strip analytic bound derivation; the kernel
-    # arithmetic stays in float32.  The innermost z-loop is branch-free because
-    # tight_z bounds already exclude cells outside the kernel support.
-    # Wendland-C2: W(r,H) = (21/2π) H⁻³ (1 - r/H)⁴ (1 + 4r/H)
-    dx_64 = np.float64(x_start) + 0.5 - scaled_x_64
-    dx = np.float32(dx_64)
     for cell_x in range(x_start, x_stop):
-        dx_2 = dx * dx
-
-        # Tight y-strip: analytic bound given the current x-distance.
-        rem_x_sq = radius_cells_2_64 - dx_64 * dx_64
-        if rem_x_sq < 0.0:
-            rem_x_sq = 0.0
-        rem_x_64 = sqrt(rem_x_sq)
-        tight_y_start = np.int32(floor(scaled_y_64 - rem_x_64 - 0.5)) + 1
-        tight_y_stop = np.int32(ceil(scaled_y_64 + rem_x_64 - 0.5))
-        if tight_y_start < y_start:
-            tight_y_start = y_start
-        if tight_y_stop > y_stop:
-            tight_y_stop = y_stop
-
-        if tight_y_start < tight_y_stop:
-            x_base = level_offset + cell_x * level_plane
-            dy_64 = np.float64(tight_y_start) + 0.5 - scaled_y_64
-            dy = np.float32(dy_64)
-
-            for cell_y in range(tight_y_start, tight_y_stop):
-                dx_dy_2 = dx_2 + dy * dy
-
-                # Tight z-pencil: analytic bound given current x- and y-distances.
-                rem_xy_sq = radius_cells_2_64 - dx_64 * dx_64 - dy_64 * dy_64
-                if rem_xy_sq < 0.0:
-                    rem_xy_sq = 0.0
-                rem_xy_64 = sqrt(rem_xy_sq)
-                tight_z_start = np.int32(floor(scaled_z_64 - rem_xy_64 - 0.5)) + 1
-                tight_z_stop = np.int32(ceil(scaled_z_64 + rem_xy_64 - 0.5))
-                if tight_z_start < z_start:
-                    tight_z_start = z_start
-                if tight_z_stop > z_stop:
-                    tight_z_stop = z_stop
-
-                if tight_z_start < tight_z_stop:
-                    flat_cell = x_base + cell_y * level_res + tight_z_start
-                    dz = np.float32(tight_z_start) + np.float32(0.5) - scaled_z_f32
-
-                    for cell_z in range(tight_z_start, tight_z_stop):
-                        radius_2 = dx_dy_2 + dz * dz
-                        ratio = sqrt(radius_2) * inverse_radius_cells
-                        one_minus_ratio = np.float32(1.0) - ratio
-                        one_minus_ratio_2 = one_minus_ratio * one_minus_ratio
-                        destination[flat_cell] += (
-                            weighted_prefactor
-                            * one_minus_ratio_2
-                            * one_minus_ratio_2
-                            * (np.float32(1.0) + np.float32(4.0) * ratio)
-                        )
-                        flat_cell += 1
-                        dz += np.float32(1.0)
-                dy_64 += 1.0
-                dy += np.float32(1.0)
-        dx_64 += 1.0
-        dx += np.float32(1.0)
+        dx = np.float32(np.float64(cell_x) + 0.5 - scaled_x_64)
+        for cell_y in range(y_start, y_stop):
+            dy = np.float32(np.float64(cell_y) + 0.5 - scaled_y_64)
+            dx_dy_2 = dx * dx + dy * dy
+            if dx_dy_2 >= radius_cells_f32 * radius_cells_f32:
+                continue
+            column = level_offset + (cell_x * level_res + cell_y) * level_res + z_start
+            for group in range(0, z_cells, GROUP_SIZE):
+                if z_cells - group >= GROUP_SIZE:
+                    _deposit_cells(
+                        destination,
+                        column + group,
+                        GROUP_SIZE,
+                        dz_start + np.float32(group),
+                        dx_dy_2,
+                        inverse_radius_cells,
+                        weighted_prefactor,
+                    )
+                else:
+                    # Only for grids that are not a whole number of groups across
+                    _deposit_cells(
+                        destination,
+                        column + group,
+                        z_cells - group,
+                        dz_start + np.float32(group),
+                        dx_dy_2,
+                        inverse_radius_cells,
+                        weighted_prefactor,
+                    )
 
 
 @njit(fastmath=True, cache=True, nogil=True, boundscheck=False, error_model="numpy")
@@ -317,6 +335,10 @@ def _scatter_particles(
     box_x: np.float64,
     box_y: np.float64,
     box_z: np.float64,
+    x_start: int,
+    x_stop: int,
+    y_start: int,
+    y_stop: int,
     bounds_min: NDArray[np.int32],
     bounds_max: NDArray[np.int32],
 ) -> None:
@@ -329,10 +351,7 @@ def _scatter_particles(
     Periodic wrapping is handled by depositing each particle once per image
     whose kernel support overlaps [0, 1].  When a box dimension is 0.0 the
     shift range collapses to a single image, so both periodic and
-    non-periodic cases are handled by the same loop.  Per-particle image
-    ranges are computed analytically so interior particles (whose kernels do
-    not reach any periodic boundary) make only one call to
-    ``_deposit_particle_flat``, saving the overhead of 26 no-op calls.
+    non-periodic cases are handled by the same loop.
 
     Parameters
     ----------
@@ -362,6 +381,11 @@ def _scatter_particles(
         Box size in y; 0.0 means no wrapping in y.
     box_z : float64
         Box size in z; 0.0 means no wrapping in z.
+    x_start, x_stop : int
+        First x cell of the finest grid to write to, and one past the last. Must be
+        multiples of the size of the coarsest cells.
+    y_start, y_stop : int
+        First y cell of the finest grid to write to, and one past the last.
     bounds_min : np.ndarray[int32, shape=(nlevels+1, 3)]
         Per-level bounding-box minimum (updated in-place).
     bounds_max : np.ndarray[int32, shape=(nlevels+1, 3)]
@@ -369,22 +393,16 @@ def _scatter_particles(
     """
     finest_cells = finest.size
 
-    # Global shift bounds: the widest range any particle could need.
-    # Per-particle ranges are derived analytically below and clipped to these.
-    xshift_min = np.int32(0) if box_x == 0.0 else np.int32(-1)
-    yshift_min = np.int32(0) if box_y == 0.0 else np.int32(-1)
-    zshift_min = np.int32(0) if box_z == 0.0 else np.int32(-1)
-    xshift_max = np.int32(1) if box_x == 0.0 else np.int32(ceil(1.0 / box_x) + 1)
-    yshift_max = np.int32(1) if box_y == 0.0 else np.int32(ceil(1.0 / box_y) + 1)
-    zshift_max = np.int32(1) if box_z == 0.0 else np.int32(ceil(1.0 / box_z) + 1)
+    res = np.float64(level_resolutions[0])
+    xshift_min, xshift_max = _periodic_copies(box_x)
+    yshift_min, yshift_max = _periodic_copies(box_y)
+    zshift_min, zshift_max = _periodic_copies(box_z)
 
     for particle in range(h.size):
         level = np.int32(level_index[particle])
         if level < 0:
             continue
 
-        mass = m[particle]
-        hsml = h[particle]
         if level == 0:
             destination = finest
             level_offset = np.int64(0)
@@ -393,91 +411,47 @@ def _scatter_particles(
             level_offset = level_offsets[level] - finest_cells
 
         level_res = level_resolutions[level]
-        level_plane_p = level_res * level_res
         original_x = x[particle]
         original_y = y[particle]
         original_z = z[particle]
 
-        # Compute all per-particle constants once, outside the periodic image loop.
-        kernel_width = np.float32(kernel_gamma) * hsml
-        inverse_kernel_width = np.float32(1.0) / kernel_width
-        weighted_prefactor = (
-            mass
-            * np.float32(kernel_constant)
-            * inverse_kernel_width
-            * inverse_kernel_width
-            * inverse_kernel_width
-        )
-        float_res = np.float32(level_res)
-        mass_icv = mass * float_res * float_res * float_res
-        kernel_width_64 = np.float64(kernel_width)
-        radius_cells_64 = kernel_width_64 * np.float64(level_res)
+        # SWIFT stores hsml as the FWHM.
+        kernel_width = np.float32(kernel_gamma) * h[particle]
 
-        # Per-particle image range: only shifts whose kernel overlaps [0, 1].
-        # For an interior particle this collapses to a single image (shift = 0).
-        if box_x != 0.0:
-            local_x_min = np.int32(ceil((-kernel_width_64 - original_x) / box_x))
-            local_x_max = (
-                np.int32(floor((1.0 + kernel_width_64 - original_x) / box_x)) + 1
-            )
-            if local_x_min < xshift_min:
-                local_x_min = xshift_min
-            if local_x_max > xshift_max:
-                local_x_max = xshift_max
-        else:
-            local_x_min = np.int32(0)
-            local_x_max = np.int32(1)
-
-        if box_y != 0.0:
-            local_y_min = np.int32(ceil((-kernel_width_64 - original_y) / box_y))
-            local_y_max = (
-                np.int32(floor((1.0 + kernel_width_64 - original_y) / box_y)) + 1
-            )
-            if local_y_min < yshift_min:
-                local_y_min = yshift_min
-            if local_y_max > yshift_max:
-                local_y_max = yshift_max
-        else:
-            local_y_min = np.int32(0)
-            local_y_max = np.int32(1)
-
-        if box_z != 0.0:
-            local_z_min = np.int32(ceil((-kernel_width_64 - original_z) / box_z))
-            local_z_max = (
-                np.int32(floor((1.0 + kernel_width_64 - original_z) / box_z)) + 1
-            )
-            if local_z_min < zshift_min:
-                local_z_min = zshift_min
-            if local_z_max > zshift_max:
-                local_z_max = zshift_max
-        else:
-            local_z_min = np.int32(0)
-            local_z_max = np.int32(1)
-
-        for xshift in range(local_x_min, local_x_max):
+        # Only deposit the periodic images whose kernel overlaps the tile
+        radius = np.float64(kernel_width) * res
+        for xshift in range(xshift_min, xshift_max):
             x_pos = original_x + xshift * box_x
-            for yshift in range(local_y_min, local_y_max):
+            if res * x_pos + radius < x_start or res * x_pos - radius > x_stop:
+                continue
+            for yshift in range(yshift_min, yshift_max):
                 y_pos = original_y + yshift * box_y
-                for zshift in range(local_z_min, local_z_max):
+                if res * y_pos + radius < y_start or res * y_pos - radius > y_stop:
+                    continue
+                for zshift in range(zshift_min, zshift_max):
+                    z_pos = original_z + zshift * box_z
+                    if res * z_pos + radius < 0 or res * z_pos - radius > res:
+                        continue
                     _deposit_particle_flat(
                         destination,
                         level_offset,
                         level_res,
-                        level_plane_p,
                         x_pos,
                         y_pos,
-                        original_z + zshift * box_z,
-                        mass_icv,
-                        weighted_prefactor,
-                        radius_cells_64,
+                        z_pos,
+                        m[particle],
+                        kernel_width,
                         level,
+                        x_start >> level,
+                        x_stop >> level,
+                        y_start >> level,
+                        y_stop >> level,
                         bounds_min,
                         bounds_max,
                     )
 
 
-@njit(fastmath=True, cache=True, nogil=True, boundscheck=False, error_model="numpy")
-def _collapse_serial_flat(
+def _collapse(
     finest: NDArray[np.float32],
     coarse: NDArray[np.float32],
     level_offsets: NDArray[np.int64],
@@ -562,7 +536,8 @@ def _collapse_serial_flat(
         pair_z_start = fine_z_start >> 1
         pair_z_stop = (fine_z_stop + 1) >> 1
 
-        for fine_x in range(fine_x_start, fine_x_stop):
+        # Each x-plane of the finer grid is only written by one iteration
+        for fine_x in prange(fine_x_start, fine_x_stop):
             coarse_x0 = (fine_x - 1) >> 1
             coarse_x1 = coarse_x0 + 1
             weight_x1 = np.float32(0.75) if (fine_x & 1) == 0 else np.float32(0.25)
@@ -659,6 +634,15 @@ def _collapse_serial_flat(
                 bounds_max[level - 1, 2] = fine_z_stop - 1
 
 
+# prange is the same as range unless compiled with parallel=True
+_collapse_serial_flat = njit(
+    fastmath=True, cache=True, nogil=True, boundscheck=False, error_model="numpy"
+)(_collapse)
+_collapse_parallel_flat = njit(
+    fastmath=True, boundscheck=False, error_model="numpy", parallel=True
+)(_collapse)
+
+
 @njit(cache=True, fastmath=True, nogil=True)
 def _build_hierarchy_layout(res: int, nlevels: int) -> tuple:
     """
@@ -698,14 +682,13 @@ def _build_hierarchy_layout(res: int, nlevels: int) -> tuple:
 
 
 # ---------------------------------------------------------------------------
-# Parallel scatter: split particles across the active Numba threads, run the
-# full serial nested pipeline per chunk via prange, accumulate into a shared
-# output grid.
+# Parallel scatter: split the grids into tiles in x and y, and let each thread
+# fill its own tiles on every level of one shared hierarchy.
 # ---------------------------------------------------------------------------
 
 
 @njit(fastmath=True, cache=True, nogil=True, boundscheck=False, error_model="numpy")
-def _scatter_serial_chunk(
+def _scatter_serial_impl(
     x: NDArray[np.float64],
     y: NDArray[np.float64],
     z: NDArray[np.float64],
@@ -719,25 +702,22 @@ def _scatter_serial_chunk(
     nlevels: int,
 ) -> np.ndarray:
     """
-    Run the complete serial nested scatter pipeline on one particle chunk.
+    Run the complete serial nested scatter pipeline.
 
-    JIT-callable wrapper around the full assign → scatter → collapse pipeline,
-    designed to be invoked from ``prange`` inside the parallel kernel and as
-    the single-thread entry point from the public API.  Each call builds its
-    own private hierarchy and accumulates into a private finest grid.
+    JIT-callable wrapper around the full assign → scatter → collapse pipeline.
 
     Parameters
     ----------
     x : np.ndarray[float64]
-        Particle x-positions for this chunk, in [0, 1].
+        Particle x-positions, in [0, 1].
     y : np.ndarray[float64]
-        Particle y-positions for this chunk, in [0, 1].
+        Particle y-positions, in [0, 1].
     z : np.ndarray[float64]
-        Particle z-positions for this chunk, in [0, 1].
+        Particle z-positions, in [0, 1].
     m : np.ndarray[float32]
-        Particle masses or weights for this chunk.
+        Particle masses or weights.
     h : np.ndarray[float32]
-        Smoothing lengths for this chunk.
+        Smoothing lengths.
     res : int
         Finest-grid resolution (cells per axis).
     box_x : float64
@@ -754,7 +734,7 @@ def _scatter_serial_chunk(
     Returns
     -------
     np.ndarray[float32, shape=(res, res, res)]
-        Partial voxel grid for this chunk.
+        Voxel grid of the projected quantity.
     """
     level_index, active_nlevels_val = assign_levels(
         h, m, res, ntarget, nlevels, kernel_gamma
@@ -794,6 +774,10 @@ def _scatter_serial_chunk(
         box_x,
         box_y,
         box_z,
+        0,
+        res,
+        0,
+        res,
         bounds_min,
         bounds_max,
     )
@@ -808,6 +792,118 @@ def _scatter_serial_chunk(
         bounds_max,
     )
     return finest.reshape((res, res, res))
+
+
+@njit(fastmath=True, parallel=True)
+def _block_ranges(
+    x: NDArray[np.float64],
+    h: NDArray[np.float32],
+    level_index: NDArray[np.int8],
+    level_resolutions: NDArray[np.int32],
+    box_x: np.float64,
+) -> np.ndarray:
+    """
+    Get the range of cells along one axis that each block of particles reaches.
+
+    Parameters
+    ----------
+    x : np.ndarray[float64]
+        Particle positions along the axis, in [0, 1].
+    h : np.ndarray[float32]
+        Particle smoothing lengths.
+    level_index : np.ndarray[int8]
+        Hierarchy level per particle; -1 = skip.
+    level_resolutions : np.ndarray[int32]
+        Cell count per axis at each level.
+    box_x : float64
+        Periodic box size along the axis; 0.0 disables wrapping.
+
+    Returns
+    -------
+    np.ndarray[int32, shape=(number_of_blocks, 2)]
+        First cell of the finest grid, and one past the last, for each block.
+    """
+    res = level_resolutions[0]
+    number_of_blocks = (x.size + BLOCK_SIZE - 1) // BLOCK_SIZE
+    ranges = np.empty((number_of_blocks, 2), dtype=np.int32)
+    shift_min, shift_max = _periodic_copies(box_x)
+
+    for block in prange(number_of_blocks):
+        start, stop = res, 0
+        for i in range(block * BLOCK_SIZE, min((block + 1) * BLOCK_SIZE, x.size)):
+            level = level_index[i]
+            if level < 0:
+                continue
+            level_res = np.float64(level_resolutions[level])
+            radius_cells = np.float64(np.float32(kernel_gamma) * h[i]) * level_res
+            for shift in range(shift_min, shift_max):
+                # Every cell of the particle's own level that its kernel overlaps
+                position = level_res * (x[i] + shift * box_x)
+                first = max(int(floor(position - radius_cells)) << level, 0)
+                last = min((int(floor(position + radius_cells)) + 1) << level, res)
+                if first < last:
+                    start = min(start, first)
+                    stop = max(stop, last)
+        ranges[block, 0] = start
+        ranges[block, 1] = stop
+
+    return ranges
+
+
+@njit(fastmath=True, parallel=True)
+def _assign_tiles(
+    x_ranges: NDArray[np.int32],
+    y_ranges: NDArray[np.int32],
+    tile_size: int,
+    tiles_per_side: int,
+    number_of_threads: int,
+) -> np.ndarray:
+    """
+    Share the tiles between the threads, so that all threads have similar work.
+
+    The work in a tile is estimated by the number of blocks that reach it. The tiles
+    are taken in order of decreasing work, and each is given to the thread that has
+    the least work so far.
+
+    Parameters
+    ----------
+    x_ranges : np.ndarray[int32, shape=(number_of_blocks, 2)]
+        Range of x cells that each block reaches (see :func:`_block_ranges`).
+    y_ranges : np.ndarray[int32, shape=(number_of_blocks, 2)]
+        Range of y cells that each block reaches.
+    tile_size : int
+        Number of cells along each side of a tile.
+    tiles_per_side : int
+        Number of tiles along x and along y.
+    number_of_threads : int
+        Number of threads.
+
+    Returns
+    -------
+    np.ndarray[int64]
+        The thread that each tile belongs to.
+    """
+    work = np.zeros(tiles_per_side**2, dtype=np.int64)
+    for tile in prange(work.size):
+        x_start = (tile // tiles_per_side) * tile_size
+        y_start = (tile % tiles_per_side) * tile_size
+        blocks = 0
+        for block in range(x_ranges.shape[0]):
+            blocks += (
+                (x_ranges[block, 0] < x_start + tile_size)
+                & (x_ranges[block, 1] > x_start)
+                & (y_ranges[block, 0] < y_start + tile_size)
+                & (y_ranges[block, 1] > y_start)
+            )
+        work[tile] = blocks
+
+    owner = np.empty(work.size, dtype=np.int64)
+    work_of_thread = np.zeros(number_of_threads, dtype=np.int64)
+    for tile in np.argsort(-work):
+        owner[tile] = np.argmin(work_of_thread)
+        work_of_thread[owner[tile]] += work[tile]
+
+    return owner
 
 
 @njit(fastmath=True, parallel=True)
@@ -827,15 +923,13 @@ def _scatter_parallel_impl(
     """
     Parallel nested multi-resolution scatter.
 
-    Splits particles into one contiguous chunk per active Numba thread and
-    calls the full serial nested pipeline on each chunk via ``prange``.  Each
-    thread independently builds its own hierarchy and finest grid, avoiding
-    any write-after-write races.  The per-thread grids are summed into the
-    shared output after all chunks complete.
+    All threads share one hierarchy. It is split into tiles in x and y, whose
+    edges line up on every level, and each thread deposits particles onto its own
+    tiles. Blocks of particles that do not reach a tile are skipped. Particles are
+    taken in order in every tile, so the result is identical to the serial one.
 
-    Particle-level parallelism (rather than voxel-level) is used because
-    different particles visit different subsets of voxels; voxel-level
-    splitting would require synchronisation on every write.
+    The levels are collapsed after all of the particles have been deposited,
+    because the upsampling reads coarse cells from neighbouring tiles.
 
     Parameters
     ----------
@@ -871,29 +965,95 @@ def _scatter_parallel_impl(
     --------
     scatter : Serial implementation.
     """
-    number_of_particles = x.size
-    number_of_chunks = min(get_num_threads(), number_of_particles)
+    number_of_threads = get_num_threads()
 
-    output = np.zeros((res, res, res), dtype=np.float32)
-
-    for chunk in prange(number_of_chunks):
-        left_edge = chunk * number_of_particles // number_of_chunks
-        right_edge = (chunk + 1) * number_of_particles // number_of_chunks
-
-        output += _scatter_serial_chunk(
-            x[left_edge:right_edge],
-            y[left_edge:right_edge],
-            z[left_edge:right_edge],
-            m[left_edge:right_edge],
-            h[left_edge:right_edge],
-            res,
-            box_x,
-            box_y,
-            box_z,
-            ntarget,
-            nlevels,
+    level_index = np.empty(h.size, dtype=np.int8)
+    deepest = np.zeros(number_of_threads, dtype=np.int32)
+    for thread in prange(number_of_threads):
+        i = slice(
+            thread * h.size // number_of_threads,
+            (thread + 1) * h.size // number_of_threads,
         )
-    return output
+        level_index[i], deepest[thread] = assign_levels(
+            h[i], m[i], res, ntarget, nlevels, kernel_gamma
+        )
+    active_nlevels = deepest.max()
+
+    level_offsets, level_resolutions, total_cells = _build_hierarchy_layout(
+        res, active_nlevels
+    )
+    finest_cells = level_offsets[1] if active_nlevels > 0 else total_cells
+    finest = np.zeros(finest_cells, dtype=np.float32)
+    coarse = np.zeros(max(total_cells - finest_cells, 1), dtype=np.float32)
+
+    # Each thread keeps track of the cells that it writes to
+    bounds_min = np.full((number_of_threads, active_nlevels + 1, 3), np.int32(res))
+    bounds_max = np.full((number_of_threads, active_nlevels + 1, 3), np.int32(-1))
+
+    x_ranges = _block_ranges(x, h, level_index, level_resolutions, box_x)
+    y_ranges = _block_ranges(y, h, level_index, level_resolutions, box_y)
+
+    # At most 64 cells wide, and small enough to have at least 4 tiles per thread,
+    # but always a whole number of the coarsest cells
+    tile_size = min(64, res // int(ceil(sqrt(4 * number_of_threads))))
+    coarsest_cell = 1 << active_nlevels
+    tile_size = max(1, -(-tile_size // coarsest_cell)) * coarsest_cell
+    tiles_per_side = (res + tile_size - 1) // tile_size
+    owner = _assign_tiles(
+        x_ranges, y_ranges, tile_size, tiles_per_side, number_of_threads
+    )
+
+    for thread in prange(number_of_threads):
+        for tile in np.flatnonzero(owner == thread):
+            x_start = (tile // tiles_per_side) * tile_size
+            y_start = (tile % tiles_per_side) * tile_size
+            x_stop = min(x_start + tile_size, res)
+            y_stop = min(y_start + tile_size, res)
+
+            for block in range(x_ranges.shape[0]):
+                if (
+                    x_ranges[block, 0] < x_stop
+                    and x_ranges[block, 1] > x_start
+                    and y_ranges[block, 0] < y_stop
+                    and y_ranges[block, 1] > y_start
+                ):
+                    i = slice(block * BLOCK_SIZE, (block + 1) * BLOCK_SIZE)
+                    _scatter_particles(
+                        x[i],
+                        y[i],
+                        z[i],
+                        m[i],
+                        h[i],
+                        level_index[i],
+                        level_offsets,
+                        level_resolutions,
+                        finest,
+                        coarse,
+                        box_x,
+                        box_y,
+                        box_z,
+                        x_start,
+                        x_stop,
+                        y_start,
+                        y_stop,
+                        bounds_min[thread],
+                        bounds_max[thread],
+                    )
+
+    for thread in range(1, number_of_threads):
+        bounds_min[0] = np.minimum(bounds_min[0], bounds_min[thread])
+        bounds_max[0] = np.maximum(bounds_max[0], bounds_max[thread])
+
+    _collapse_parallel_flat(
+        finest,
+        coarse,
+        level_offsets,
+        level_resolutions,
+        active_nlevels,
+        bounds_min[0],
+        bounds_max[0],
+    )
+    return finest.reshape((res, res, res))
 
 
 def _prepare(
@@ -1032,7 +1192,7 @@ def scatter(
     x, y, z, m, h, res, ntarget, nlevels = _prepare(
         x, y, z, m, h, res, ntarget, nlevels
     )
-    return _scatter_serial_chunk(
+    return _scatter_serial_impl(
         x,
         y,
         z,
@@ -1064,7 +1224,7 @@ def scatter_parallel(
     Create a weighted voxel grid using nested multi-resolution scatter in parallel.
 
     Uses the serial implementation when only one Numba thread is active, otherwise
-    splits particles across threads and accumulates per-thread grids.
+    each thread fills its own part of the grid.
 
     Parameters
     ----------
@@ -1123,7 +1283,7 @@ def scatter_parallel(
     box_z = np.float64(box_z)
 
     if get_num_threads() == 1:
-        return _scatter_serial_chunk(
+        return _scatter_serial_impl(
             x, y, z, m, h, res, box_x, box_y, box_z, ntarget, nlevels
         )
 

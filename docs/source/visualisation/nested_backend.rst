@@ -185,9 +185,10 @@ size
 
 so the footprint is less than :math:`4/3` of the output image in 2D and
 :math:`8/7` of the output grid in 3D, independent of ``nlevels``. Only levels
-that are actually occupied are allocated. In the parallel implementations
-each thread holds a private copy of this allocation, so peak memory scales
-with the number of threads, as for the other parallel backends.
+that are actually occupied are allocated. The threads of the parallel volume
+render share one allocation. In the parallel projection each thread holds a
+private copy, so peak memory scales with the number of threads, as for the
+other parallel projection backends.
 
 Performance
 -----------
@@ -215,7 +216,7 @@ Prefer a standard backend when:
 * You need exact per-cell agreement with the reference kernel, or (for
   projections) converged results at low resolution (``subsampled``).
 * The resolution cannot be made divisible by ``2**nlevels``.
-* Memory per thread is a constraint and the thread count is high.
+* You are making projections with many threads and memory is a constraint.
 
 Choosing ``ntarget`` and ``nlevels``
 ------------------------------------

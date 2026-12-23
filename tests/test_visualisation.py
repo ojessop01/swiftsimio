@@ -1376,6 +1376,40 @@ class TestNestedVolumeRender:
         np.testing.assert_allclose(image, expected)
         np.testing.assert_allclose(image, backend_set["scatter"](**kwargs))
 
+    @pytest.mark.parametrize("box_size", [0.0, 0.6, 1.0])
+    @pytest.mark.parametrize("resolution, nlevels", [(16, 4), (64, 6), (80, 4)])
+    @pytest.mark.parametrize("number_of_parts", [200, 20000])
+    def test_parallel_matches_serial_exactly(
+        self, box_size, resolution, nlevels, number_of_parts
+    ):
+        """Check that the parallel nested backend gives exactly the serial grid."""
+        rng = np.random.default_rng(seed=0)
+        # include particles outside [0, 1] whose kernels reach into the grid
+        coordinates = rng.uniform(-0.1, 1.1, (3, number_of_parts))
+        # nearby particles are stored together in snapshots
+        coordinates = coordinates[:, np.argsort(coordinates[0])]
+        # wide enough range of kernel sizes to use every level
+        hsml = np.exp(rng.uniform(np.log(1e-4), np.log(0.2), number_of_parts))
+        kwargs = dict(
+            x=coordinates[0],
+            y=coordinates[1],
+            z=coordinates[2],
+            m=rng.random(number_of_parts).astype(np.float32),
+            h=hsml.astype(np.float32),
+            res=resolution,
+            box_x=box_size,
+            box_y=box_size,
+            box_z=box_size,
+            ntarget=2,
+            nlevels=nlevels,
+        )
+
+        image = volume_render_backends["nested"](**kwargs)
+        image_par = volume_render_backends_parallel["nested"](**kwargs)
+
+        assert image.max() > 0
+        assert np.array_equal(image, image_par)
+
 
 def test_selection_render(cosmological_volume_only_single_local):
     """
