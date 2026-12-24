@@ -608,6 +608,8 @@ class TestCosmoArrayUfuncs:
             lambda x, **kwargs: np.outer(x[0], x[1], **kwargs),
             lambda x, **kwargs: np.clip(x, x[0, 1], x[1, 0], **kwargs),
             lambda x, **kwargs: np.choose([[0, 1], [1, 0]], (x, x), **kwargs),
+            lambda x, **kwargs: np.concatenate((x[:1], x[1:]), **kwargs),
+            lambda x, **kwargs: np.stack((x[0], x[1]), **kwargs),
         ),
     )
     def test_out_arg_comoving(self, func, inp_comoving, out_comoving):

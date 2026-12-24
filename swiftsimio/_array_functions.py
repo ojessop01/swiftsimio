@@ -1302,7 +1302,7 @@ def _default_oplist_wrapper(unyt_func: Callable) -> Callable:
             *helper_result["args"][1:],
             **helper_result["kwargs"],
         )
-        return _return_helper(res, helper_result_oplist, ret_cf)
+        return _return_helper(res, helper_result_oplist, ret_cf, out=kwargs.get("out"))
 
     return wrapper
 
