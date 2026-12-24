@@ -379,21 +379,18 @@ class SWIFTMask(HandleProvider):
             self.maxpositions["shared"] = (
                 centers_values + (pad_cells + 0.5) * metadata_handle.attrs["size"]
             )
-        # Only want to compute this once (even if it is fast, we do not
-        # have a reliable stable sort in the case where cells do not
-        # contain at least one of each type of particle).
-        self.cell_sort = None
+        # With MPI, we cannot assume that these are sorted. A cell with no particles
+        # of a given type has the same offset as the next cell for that type, so we need
+        # the start and end of the cell for all types to get an order that works for all.
+        sort_keys = []
+        for key in self.offsets.keys():
+            sort_keys += [self.offsets[key], self.offsets[key] + self.counts[key]]
+        self.cell_sort = np.lexsort(sort_keys)
 
         # Now perform sort:
         for key in self.offsets.keys():
             offsets = self.offsets[key]
             counts = self.counts[key]
-
-            # When using MPI, we cannot assume that these are sorted.
-            if self.cell_sort is None:
-                # Only compute once; not stable between particle
-                # types if some datasets do not have particles in a cell!
-                self.cell_sort = np.argsort(offsets, stable=True)
 
             self.offsets[key] = offsets[self.cell_sort]
             self.counts[key] = counts[self.cell_sort]
