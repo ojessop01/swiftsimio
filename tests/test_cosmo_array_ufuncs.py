@@ -796,6 +796,20 @@ class TestComovingConversion:
         assert result.comoving is False
         assert np.allclose(result.to_value(u.Mpc), [1, 2])
 
+    @pytest.mark.parametrize("comoving, expected", ((True, [10, 2]), (False, [5, 1])))
+    def test_coerce_list_of_quantities(self, comoving, expected):
+        """Check values when making an array from comoving and physical quantities."""
+        kwargs = dict(units=u.Mpc, scale_factor=0.5, scale_exponent=1)
+        result = cosmo_array(
+            [
+                cosmo_quantity(10, comoving=True, **kwargs),
+                cosmo_quantity(1, comoving=False, **kwargs),
+            ],
+            comoving=comoving,
+        )
+        assert result.comoving is comoving
+        assert np.allclose(result.to_value(u.Mpc), expected)
+
     def test_conversion_happens(self):
         """
         Check that physical/comoving conversion happens when needed.
