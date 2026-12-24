@@ -381,8 +381,11 @@ class SWIFTMask(HandleProvider):
             )
         # With MPI, we cannot assume that these are sorted. A cell with no particles
         # of a given type has the same offset as the next cell for that type, so we need
-        # the offsets of all types to get an order that is valid for all of them.
-        self.cell_sort = np.lexsort(list(self.offsets.values()))
+        # the start and end of the cell for all types to get an order that works for all.
+        sort_keys = []
+        for key in self.offsets.keys():
+            sort_keys += [self.offsets[key], self.offsets[key] + self.counts[key]]
+        self.cell_sort = np.lexsort(sort_keys)
 
         # Now perform sort:
         for key in self.offsets.keys():

@@ -255,20 +255,22 @@ def test_mask_entire_box(cosmological_volume):
         assert group_mask.all()
 
 
+@pytest.mark.parametrize("n_first", (400, 0))
 @pytest.mark.parametrize("first_cell", (0, 1))
-def test_mask_unsorted_cells_with_no_gas(first_cell, tmp_path):
+def test_mask_unsorted_cells_with_no_gas(first_cell, n_first, tmp_path):
     """
     Check that we read the right particles if cells are out of order and some are empty.
 
     With MPI the cells are not written in order. If a cell has no gas then its offset
-    for gas is the same as the next cell, but for dark matter they are still different.
+    for gas is the same as the next cell. If it has no dark matter either (``n_first`` is
+    0) then this is the same too.
     """
     testfile = tmp_path / "unsorted_cells.hdf5"
     n_p = 1000
     writer = create_two_type_writer(n_p=n_p)
     writer.write(testfile)
-    other_cell = 1 - first_cell  # has all of the gas
-    n_first = 400  # number of dark matter particles in first_cell
+    # first_cell is first in the file and has n_first dark matter particles and no gas
+    other_cell = 1 - first_cell
     gas_counts, dm_counts, dm_offsets = np.zeros((3, 2), dtype=int)
     gas_counts[other_cell] = n_p
     dm_counts[first_cell], dm_counts[other_cell] = n_first, n_p - n_first
