@@ -321,6 +321,19 @@ def test_empty_mask(cosmological_volume):
     assert data.gas.masses.size == 0
 
 
+def test_empty_cell_mask(cosmological_volume_only_single):
+    """Test that we can load data if a spatial mask selects no cells for some type."""
+    m = mask(cosmological_volume_only_single)
+    # a region with no width on the boundary between two cells
+    m.constrain_spatial([[0.5 * m.metadata.boxsize[0]] * 2, None, None])
+    assert not m.cell_mask["black_holes"].any()
+    assert m.black_holes.shape == (1, 2)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        data = load(cosmological_volume_only_single, mask=m)
+        assert data.black_holes.coordinates.shape == (0, 3)
+
+
 def test_mask_pad_warning(cosmological_volume):
     """
     Test that the user gets a warning when masking a snapshot without cell bbox metadata.
