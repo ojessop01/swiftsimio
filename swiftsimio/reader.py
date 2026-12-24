@@ -127,7 +127,8 @@ def _generate_getter(
         else:
             with self.open_file() as handle:
                 try:
-                    attributes = handle[field].attrs
+                    dset = handle[field]
+                    attributes = dset.attrs
                     unit = _load_field_units(attributes, self.metadata.units)
                     cf = _load_field_cosmo_factor(attributes, self.metadata)
                     description = _load_field_description(attributes)
@@ -135,10 +136,10 @@ def _generate_getter(
                     physical = _load_field_physical(attributes)
                     valid_transform = _load_field_valid_transform(attributes)
                     if mask is not None:
-                        output_type = handle[field].dtype
+                        output_type = dset.dtype
                         output_shape = (
-                            (mask_size, handle[field].shape[1])
-                            if handle[field].ndim > 1 and not use_columns
+                            (mask_size, dset.shape[1])
+                            if dset.ndim > 1 and not use_columns
                             else mask_size
                         )
                         setattr(
@@ -146,7 +147,7 @@ def _generate_getter(
                             f"_{name}",
                             cosmo_array(
                                 read_ranges_from_file(
-                                    handle[field],
+                                    dset,
                                     mask,
                                     output_shape=output_shape,
                                     output_type=output_type,
@@ -168,9 +169,9 @@ def _generate_getter(
                                 # Only use column data if array is multidimensional,
                                 # otherwise we will crash here
                                 (
-                                    handle[field][:, columns]
-                                    if handle[field].ndim > 1
-                                    else handle[field][:]
+                                    dset[:, columns]
+                                    if dset.ndim > 1
+                                    else dset[:]
                                 ),
                                 unit,
                                 cosmo_factor=cf,
