@@ -7,10 +7,16 @@ from swiftsimio.statistics import SWIFTStatisticsFile
 
 
 @pytest.mark.parametrize("n_rows", (0, 1, 2))
-@pytest.mark.parametrize("header_start", ("# ", "#   "))
-def test_statistics_file(header_start, n_rows, tmp_path):
-    """Check that we can read files with different spacing and number of rows."""
-    # SFR.txt has a single space before the first name and statistics.txt has many
+@pytest.mark.parametrize(
+    "names", ("# Step       Time", "#   Step     Time", "#            Time")
+)
+def test_statistics_file(names, n_rows, tmp_path):
+    """
+    Check that we can read files with different headers and numbers of rows.
+
+    The names start after a single space in SFR.txt, and after many in statistics.txt. In
+    SFR.txt from before May 2024 there is no name for the first column.
+    """
     testfile = tmp_path / "SFR.txt"
     rows = ["     0     1.5e-05\n", "     1     2.5e-05\n"]
     testfile.write_text(
@@ -18,7 +24,7 @@ def test_statistics_file(header_start, n_rows, tmp_path):
         "#      Unit = dimensionless\n"
         "# (1)  Time since Big Bang\n"
         "#      Unit = 9.778131e+05 Myr\n"
-        f"{header_start}Step       Time\n" + "".join(rows[:n_rows])
+        f"{names}\n" + "".join(rows[:n_rows])
     )
     data = SWIFTStatisticsFile(str(testfile))
     assert data.header_snake_case_names == ["step", "time"]

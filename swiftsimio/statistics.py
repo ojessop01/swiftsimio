@@ -86,6 +86,14 @@ class SWIFTStatisticsFile(object):
             if x != ""
         ]
 
+        # Before May 2024 SWIFT didn't write a name for the first column of SFR.txt, without
+        # it all of the other columns would get the name of the next one.
+        if (
+            header_names[:1] == ["Simulation step"]
+            and "step" not in header_snake_case_names
+        ):
+            header_snake_case_names.insert(0, "step")
+
         self.header_names = header_names
         self.header_units = header_units
         self.header_snake_case_names = header_snake_case_names
