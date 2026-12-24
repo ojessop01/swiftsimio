@@ -1,5 +1,6 @@
 """Tests that ufuncs handling cosmo_array's properly handle our extra attributes."""
 
+import warnings
 import pytest
 import numpy as np
 import unyt as u
@@ -292,6 +293,21 @@ class TestCosmoArrayUfuncs:
         assert res.to_value(u.kpc) == 4
         assert res.comoving is False
         assert res.cosmo_factor == inp.cosmo_factor
+
+    @pytest.mark.parametrize("func", (np.maximum, np.minimum, np.fmax, np.fmin))
+    def test_maximum_minimum(self, func):
+        """Check that argument order doesn't matter if one has no cosmo_factor."""
+        inp1 = u.unyt_array([2], u.kpc)
+        inp2 = cosmo_array(
+            [2], u.kpc, comoving=True, cosmo_factor=cosmo_factor(a**1, scale_factor=0.5)
+        )
+        for args in ((inp1, inp2), (inp2, inp1)):
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Mixing arguments")
+                res = func(*args)
+            assert res.comoving is True
+            assert res.cosmo_factor == inp2.cosmo_factor
+            assert np.allclose(res.to_physical_value(u.kpc), 1)
 
     def test_multiplying_ufunc(self):
         """Test the _multiply_cosmo_factor wrapper."""
