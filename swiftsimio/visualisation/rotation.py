@@ -45,17 +45,19 @@ def rotation_matrix_from_vector(vector: np.float64, axis: str = "z") -> np.ndarr
 
     cross_product = np.cross(original_direction, normed_vector)
     mod_cross_product = np.linalg.norm(cross_product)
-    cross_product = cross_product / mod_cross_product
+    cos_theta = np.dot(original_direction, normed_vector)
 
     if mod_cross_product <= 1e-6:
-        # This case only covers when we point the vector
-        # in the exact opposite direction (e.g. flip z).
         output = np.identity(3)
-        output[switch[axis], switch[axis]] = -1.0
+        if cos_theta < 0:
+            # The vector is in the exact opposite direction. Changing the sign of only
+            # one axis would be a reflection, so rotate by 180 degrees instead.
+            output[switch[axis], switch[axis]] = -1.0
+            output[switch[axis] - 1, switch[axis] - 1] = -1.0
 
         return output
     else:
-        cos_theta = np.dot(original_direction, normed_vector)
+        cross_product = cross_product / mod_cross_product
         sin_theta = np.sin(np.arccos(cos_theta))
 
         # Skew symmetric matrix for cross product
