@@ -1713,6 +1713,39 @@ class TestPowerSpectrum:
 
         return
 
+    @pytest.mark.filterwarnings("ignore:Mixing arguments:RuntimeWarning")
+    @pytest.mark.parametrize(
+        "k_max, minimal_sample_modes",
+        (
+            (1.2, 0),  # less than 2 * pi / 5 Mpc, the lowest wavenumber if we fold once
+            (100, 16**3),  # more modes than there are in total
+        ),
+    )
+    def test_folded_power_spectrum_no_modes(self, k_max, minimal_sample_modes):
+        """Check that a fold is skipped if it has too few modes in the requested range."""
+        rng = np.random.default_rng(0)
+        kwargs = dict(comoving=True, scale_factor=0.5)
+        boxsize = cosmo_array([10.0] * 3, "Mpc", scale_exponent=1, **kwargs)
+        depositions = {
+            folding: cosmo_array(
+                rng.random((16, 16, 16)), "Msun / Mpc**3", scale_exponent=-3, **kwargs
+            )
+            for folding in (0, 1, 2)
+        }
+        wavenumber_range = tuple(
+            cosmo_quantity(k, "1 / Mpc", scale_exponent=-1, **kwargs)
+            for k in (0.5, k_max)
+        )
+        _, _, _, folding_tracker = folded_depositions_to_power_spectrum(
+            depositions,
+            boxsize,
+            8,
+            wavenumber_range=wavenumber_range,
+            minimal_sample_modes=minimal_sample_modes,
+            cutoff_above_wavenumber_fraction=0.5,
+        )
+        assert np.all(folding_tracker == 1)
+
 
 class TestProjectionBackends:
     """Unit tests for projection backends by inserting single or very few particles."""
