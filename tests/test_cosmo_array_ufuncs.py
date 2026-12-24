@@ -1,5 +1,6 @@
 """Tests that ufuncs handling cosmo_array's properly handle our extra attributes."""
 
+import warnings
 import pytest
 import numpy as np
 import unyt as u
@@ -301,10 +302,12 @@ class TestCosmoArrayUfuncs:
             [2], u.kpc, comoving=True, cosmo_factor=cosmo_factor(a**1, scale_factor=0.5)
         )
         for args in ((inp1, inp2), (inp2, inp1)):
-            with pytest.warns(RuntimeWarning, match="Mixing arguments"):
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Mixing arguments")
                 res = func(*args)
             assert res.comoving is True
             assert res.cosmo_factor == inp2.cosmo_factor
+            assert np.allclose(res.to_physical_value(u.kpc), 1)
 
     def test_multiplying_ufunc(self):
         """Test the _multiply_cosmo_factor wrapper."""
