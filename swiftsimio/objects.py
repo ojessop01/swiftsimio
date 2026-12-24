@@ -2485,7 +2485,16 @@ class cosmo_array(unyt_array):
         ~swiftsimio.objects.cosmo_array
             The result of the multiplication.
         """
-        return self.__mul__(b)
+        if (
+            isinstance(b, (unyt_array, _AHelper))
+            or getattr(b, "is_Unit", False)
+            or self.dtype.kind != "f"
+        ):
+            # The units, cosmo_factor or dtype can change, but this wouldn't be seen by
+            # other views of our data. Avoid this by making a new array.
+            return self.__mul__(b)
+        else:
+            return super().__imul__(b)
 
     def __truediv__(
         self,
@@ -2570,7 +2579,15 @@ class cosmo_array(unyt_array):
         ~swiftsimio.objects.cosmo_array
             The result of the division.
         """
-        return self.__truediv__(b)
+        if (
+            isinstance(b, (unyt_array, _AHelper))
+            or getattr(b, "is_Unit", False)
+            or self.dtype.kind != "f"
+        ):
+            # see __imul__
+            return self.__truediv__(b)
+        else:
+            return super().__itruediv__(b)
 
 
 class cosmo_quantity(cosmo_array, unyt_quantity):
