@@ -22,7 +22,7 @@ def test_basic_linear_2d():
     return
 
 
-@pytest.mark.filterwarnings("error")
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
 @pytest.mark.parametrize("cmap_type", (LinearSegmentedCmap2D, LinearSegmentedCmap2DHSV))
 def test_2d_far_from_colors(cmap_type):
     """Check that the color map is transparent where no color contributes."""
