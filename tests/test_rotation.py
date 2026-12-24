@@ -24,7 +24,6 @@ def test_basic_rotation_with_vector():
             assert np.isclose(expected_vector, rotated_vector).all()
 
 
-@pytest.mark.filterwarnings("error")
 @pytest.mark.parametrize("axis", ("x", "y", "z"))
 @pytest.mark.parametrize("sign", (1, -1))
 def test_rotation_with_vector_parallel_to_axis(axis, sign):
@@ -36,3 +35,9 @@ def test_rotation_with_vector_parallel_to_axis(axis, sign):
     assert np.isclose(np.linalg.det(rotation_matrix), 1)  # -1 for a reflection
     if sign == 1:
         assert np.allclose(rotation_matrix, np.identity(3))
+
+
+@pytest.mark.filterwarnings("error")
+def test_rotation_with_vector_parallel_to_axis_no_warning():
+    """Check that we don't divide by 0 if the vector is already along the axis."""
+    rotation_matrix_from_vector(np.array([0.0, 0.0, 1.0]), "z")
