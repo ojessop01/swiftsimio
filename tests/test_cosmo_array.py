@@ -1326,6 +1326,15 @@ class TestMultiplicationByUnyt:
             assert np.array_equal(arr.to_value(u.Mpc), [1.0, 2.0])
             assert arr.cosmo_factor == cosmo_factor(a**1, 0.5)
 
+    def test_inplace_with_integers(self):
+        """Test that views of integers are not modified, because the dtype can change."""
+        arr = cosmo_array(
+            [1, 2], u.Mpc, comoving=True, scale_factor=0.5, scale_exponent=1
+        )
+        for func, expected in ((operator.imul, [2, 4]), (operator.itruediv, [0.5, 1])):
+            assert np.allclose(func(arr[:], 2).to_value(u.Mpc), expected)
+            assert np.array_equal(arr.to_value(u.Mpc), [1, 2])
+
 
 class TestPickle:
     """Test that the cosmo_array attributes survive being pickled and unpickled."""
