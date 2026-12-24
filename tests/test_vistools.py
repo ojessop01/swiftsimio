@@ -5,6 +5,7 @@ from swiftsimio.visualisation.tools.cmaps import (
     LinearSegmentedCmap2DHSV,
 )
 import numpy as np
+import pytest
 from swiftsimio.visualisation._vistools import _get_projection_field
 from swiftsimio import load
 
@@ -19,6 +20,15 @@ def test_basic_linear_2d():
     x.color_map_grid
 
     return
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("cmap_type", (LinearSegmentedCmap2D, LinearSegmentedCmap2DHSV))
+def test_2d_far_from_colors(cmap_type):
+    """Check that the color map is transparent where no color contributes."""
+    cmap = cmap_type(colors=[[1.0, 0.0, 0.0]], coordinates=[[0.0, 0.0]])
+    assert np.isfinite(cmap.color_map_grid).all()
+    assert np.array_equal(cmap.color_map_grid[-1, -1], [0, 0, 0, 0])
 
 
 def test_apply_to_data_2d():
