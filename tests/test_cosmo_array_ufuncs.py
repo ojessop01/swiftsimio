@@ -599,6 +599,33 @@ class TestCosmoArrayUfuncs:
         np.abs(inp, out=out)
         assert out == np.abs(inp.to_value(u.kpc))
 
+    @pytest.mark.parametrize("inp_comoving", (True, False))
+    @pytest.mark.parametrize("out_comoving", (True, False))
+    @pytest.mark.parametrize(
+        "func",
+        (
+            lambda x, **kwargs: np.dot(x, x, **kwargs),
+            lambda x, **kwargs: np.outer(x[0], x[1], **kwargs),
+            lambda x, **kwargs: np.clip(x, x[0, 1], x[1, 0], **kwargs),
+            lambda x, **kwargs: np.choose([[0, 1], [1, 0]], (x, x), **kwargs),
+            lambda x, **kwargs: np.concatenate((x[:1], x[1:]), **kwargs),
+            lambda x, **kwargs: np.stack((x[0], x[1]), **kwargs),
+        ),
+    )
+    def test_out_arg_comoving(self, func, inp_comoving, out_comoving):
+        """Test that ``out`` is written to for any combination of comoving states."""
+        kwargs = dict(cosmo_factor=cosmo_factor(a**1, scale_factor=0.5))
+        inp = cosmo_array(
+            [[1.0, 2.0], [3.0, 4.0]], u.kpc, comoving=inp_comoving, **kwargs
+        )
+        out = cosmo_array(np.zeros((2, 2)), u.kpc, comoving=out_comoving, **kwargs)
+        expected = func(inp)
+        func(inp, out=out)
+        assert out.units == expected.units
+        assert np.allclose(out.to_value(out.units), expected.to_value(out.units))
+        assert out.comoving is inp_comoving
+        assert out.cosmo_factor == expected.cosmo_factor
+
     def test_reduce_multiply(self):
         """Test that we can handle the reduce method for the multiply ufunc."""
         inp = cosmo_array(

@@ -923,6 +923,8 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
         If the input arrays cannot be coerced to a consistent state of ``comoving``.
     """
     _default_cm: bool = kwargs.pop("_default_cm", True)
+    # out will be overwritten, don't replace it with a converted copy
+    out = {"out": kwargs.pop("out")} if "out" in kwargs else {}
     # test isinstance(arg, cosmo_array) instead of hasattr(arg, "comoving"):
     # _AHelper.comoving -> _AHelper can cause problems
     cms = [
@@ -999,7 +1001,7 @@ def _prepare_array_func_args(*args: Any, **kwargs: Any) -> dict:
         ret_comp = None
     return {
         "args": args,
-        "kwargs": kwargs,
+        "kwargs": kwargs | out,
         "cfs": cfs,
         "kw_cfs": kw_cfs,
         "comoving": ret_cm,
@@ -1300,7 +1302,7 @@ def _default_oplist_wrapper(unyt_func: Callable) -> Callable:
             *helper_result["args"][1:],
             **helper_result["kwargs"],
         )
-        return _return_helper(res, helper_result_oplist, ret_cf)
+        return _return_helper(res, helper_result_oplist, ret_cf, out=kwargs.get("out"))
 
     return wrapper
 
@@ -1972,8 +1974,12 @@ def choose(  # noqa: ANN202
     helper_result = _prepare_array_func_args(a, choices, out=out, mode=mode)
     helper_result_choices = _prepare_array_func_args(*choices)
     ret_cf = _preserve_cosmo_factor(*helper_result_choices["cfs"])
-    res = unyt_choose(*helper_result["args"], **helper_result["kwargs"])
-    return _return_helper(res, helper_result, ret_cf, out=out)
+    res = unyt_choose(
+        helper_result["args"][0],
+        helper_result_choices["args"],
+        **helper_result["kwargs"],
+    )
+    return _return_helper(res, helper_result_choices, ret_cf, out=out)
 
 
 @implements(np.insert)
